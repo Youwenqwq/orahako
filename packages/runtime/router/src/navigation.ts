@@ -1,5 +1,6 @@
 import type { Context } from "@cordisjs/core"
 import {
+  canonicalSemanticRoute,
   createObservableSource,
   definePlugin,
   PLUGIN_API_VERSION,
@@ -88,6 +89,7 @@ export class NavigationRuntimeService
   }
 
   resolve = (id: string): NavigationTarget | undefined => {
+    id = canonicalSemanticRoute(id)
     this.ensureCacheFresh()
     if (this.resolveCache.has(id)) {
       return this.resolveCache.get(id)

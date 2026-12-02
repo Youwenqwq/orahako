@@ -2,8 +2,6 @@ import { academicRuntimePlugins } from "@orahako/academic-runtime"
 import comprehensivePlugin from "@orahako/plugin-comprehensive"
 import creditsPlugin from "@orahako/plugin-credits"
 import demoProviderPlugin from "@orahako/plugin-demo-provider"
-import ecardPlugin from "@orahako/plugin-ecard"
-import epayPlugin from "@orahako/plugin-epay"
 import evaluationPlugin from "@orahako/plugin-evaluation"
 import examsPlugin from "@orahako/plugin-exams"
 import freeRoomsPlugin from "@orahako/plugin-free-rooms"
@@ -91,8 +89,6 @@ export const officialPlugins = [
   studentInfoPlugin,
   trainingPlanPlugin,
   evaluationPlugin,
-  ecardPlugin,
-  epayPlugin,
   laborPlugin,
   creditsPlugin,
   comprehensivePlugin,

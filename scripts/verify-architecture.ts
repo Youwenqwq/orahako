@@ -37,8 +37,6 @@ const businessFeatures: Record<string, true> = {
   "student-info": true,
   "training-plan": true,
   evaluation: true,
-  ecard: true,
-  epay: true,
   labor: true,
   credits: true,
   comprehensive: true,

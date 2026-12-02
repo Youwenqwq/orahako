@@ -12,8 +12,6 @@ export const ysuBundle = defineBundle({
   defaults: { schoolId },
   plugins: [
     { id: "ysu.provider", protected: true },
-    { id: "orahako.ecard" },
-    { id: "orahako.epay" },
   ],
   patches: [
     { id: "orahako.runtime.session", config: { defaultSchoolId: schoolId }, protected: true },

@@ -45,8 +45,6 @@
     "@orahako/plugin-comprehensive": "workspace:*",
     "@orahako/plugin-credits": "workspace:*",
     "@orahako/plugin-demo-provider": "workspace:*",
-    "@orahako/plugin-ecard": "workspace:*",
-    "@orahako/plugin-epay": "workspace:*",
     "@orahako/plugin-evaluation": "workspace:*",
     "@orahako/plugin-exams": "workspace:*",
     "@orahako/plugin-free-rooms": "workspace:*",

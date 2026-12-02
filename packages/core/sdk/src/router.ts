@@ -99,8 +99,22 @@ export function formatRouteHref(target: RouteTargetInput, basePath?: string): st
   )
 }
 
+export function canonicalSemanticRoute(route: string): string {
+  if (route === "ecard") return "kindness.ecard"
+  if (route === "epay") return "kindness-epay"
+  return route
+}
+
 export function parseRouteLocation(urlOrHref: string): RouteLocation {
   const parsed = new URL(urlOrHref, "https://local.invalid")
+  const incomingRoute = parsed.searchParams.get("route")
+  if (incomingRoute !== null && canonicalSemanticRoute(incomingRoute) !== incomingRoute) {
+    parsed.searchParams.set("route", canonicalSemanticRoute(incomingRoute))
+  }
+  const incomingPlugin = parsed.searchParams.get("plugin")
+  if (incomingPlugin === "orahako.ecard" || incomingPlugin === "orahako.epay") {
+    parsed.searchParams.set("plugin", incomingPlugin.replace("orahako.", "kindness."))
+  }
   const params: Record<string, string> = {}
   parsed.searchParams.forEach((value, key) => {
     if (key !== "route" && key !== "plugin" && key !== "page") {

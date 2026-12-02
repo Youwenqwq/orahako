@@ -165,16 +165,20 @@ export const overviewLayoutStore = defineStore({
   persist: {
     key: "overview-layout",
     mode: "local",
-    version: 1,
+    version: 2,
     migrate: (persisted) => {
-      if (typeof persisted === "object" && persisted !== null && "overviewLayout" in persisted) {
-        return {
-          overviewLayout: normalizeOverviewLayout(persisted.overviewLayout),
-        }
-      }
-      return {
-        overviewLayout: normalizeOverviewLayout(persisted),
-      }
+      const layout = normalizeOverviewLayout(
+        typeof persisted === "object" && persisted !== null && "overviewLayout" in persisted
+          ? persisted.overviewLayout
+          : persisted
+      )
+      const oldId = "plugin:orahako.ecard:ecard-balance"
+      const newId = "plugin:kindness.ecard:kindness-ecard-balance"
+      const hasDestination = layout.items.some((item) => item.id === newId)
+      layout.items = hasDestination
+        ? layout.items.filter((item) => item.id !== oldId)
+        : layout.items.map((item) => (item.id === oldId ? { ...item, id: newId } : item))
+      return { overviewLayout: layout }
     },
   },
   actions: {

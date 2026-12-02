@@ -127,12 +127,6 @@
       "@orahako/plugin-credits": [
         "./packages/plugins/credits/src/index.ts"
       ],
-      "@orahako/plugin-ecard": [
-        "./packages/plugins/ecard/src/index.ts"
-      ],
-      "@orahako/plugin-epay": [
-        "./packages/plugins/epay/src/index.ts"
-      ],
       "@orahako/plugin-evaluation": [
         "./packages/plugins/evaluation/src/index.ts"
       ],
