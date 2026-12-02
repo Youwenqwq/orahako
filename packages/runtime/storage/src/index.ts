@@ -1,5 +1,3 @@
-import { Capacitor } from "@capacitor/core"
-import { afterEpayMigration, durableEpayLocal, migrateEpaySettings } from "./extracted-epay"
 import {
   definePlugin,
   PLUGIN_API_VERSION,
@@ -63,65 +61,35 @@ function createNamespacedKeyValueStorage(
  */
 export function createScopedStorage(
   pluginId: string,
-  adapters?: ScopedStorageAdapters,
-  pluginVersion?: string
+  adapters?: ScopedStorageAdapters
 ): PluginStorageService {
-  const localBackend =
-    adapters?.local ??
-    (pluginId === "kindness.epay" ? durableEpayLocal : createLocalStorageAdapter())
+  const localBackend = adapters?.local ?? createLocalStorageAdapter()
   const secureBackend = adapters?.secure ?? createSecureStorageAdapter()
   const mediaFs = adapters?.mediaFs ?? createCapacitorMediaFs()
-  const local = createNamespacedKeyValueStorage(pluginId, localBackend)
-  const secure = createNamespacedKeyValueStorage(pluginId, secureBackend)
-  if (pluginId !== "kindness.epay") return { local, secure, mediaFs }
-
-  const previous = createNamespacedKeyValueStorage("orahako.epay", localBackend)
-  let migration: Promise<void> | undefined
-  const migrate = () => {
-    migration ??= migrateEpaySettings(
-      previous,
-      local,
-      Capacitor.getPlatform() === "android" ? secure : undefined
-    ).catch((error: unknown) => {
-      migration = undefined
-      throw error
-    })
-    return migration
-  }
   return {
-    local: afterEpayMigration(
-      local,
-      migrate,
-      pluginVersion === "1.0.0" ? 1 : pluginVersion === "1.0.1" ? 2 : undefined
-    ),
-    secure: afterEpayMigration(secure, migrate),
+    local: createNamespacedKeyValueStorage(pluginId, localBackend),
+    secure: createNamespacedKeyValueStorage(pluginId, secureBackend),
     mediaFs,
   }
 }
 
 export class NamespacedStorageService implements ScopedPluginService<PluginStorageService> {
   private readonly localBackend: PluginKeyValueStorage
-  private readonly epayLocalBackend: PluginKeyValueStorage
   private readonly secureBackend: PluginKeyValueStorage
   private readonly mediaFs: LocalMediaNativeFs
 
   constructor(adapters?: ScopedStorageAdapters) {
     this.localBackend = adapters?.local ?? createLocalStorageAdapter()
-    this.epayLocalBackend = adapters?.local ?? durableEpayLocal
     this.secureBackend = adapters?.secure ?? createSecureStorageAdapter()
     this.mediaFs = adapters?.mediaFs ?? createCapacitorMediaFs()
   }
 
   [PLUGIN_SERVICE_SCOPE](_ctx: Context, manifest: PluginManifest): PluginStorageService {
-    return createScopedStorage(
-      manifest.id,
-      {
-        local: manifest.id === "kindness.epay" ? this.epayLocalBackend : this.localBackend,
-        secure: this.secureBackend,
-        mediaFs: this.mediaFs,
-      },
-      manifest.version
-    )
+    return createScopedStorage(manifest.id, {
+      local: this.localBackend,
+      secure: this.secureBackend,
+      mediaFs: this.mediaFs,
+    })
   }
 }
 
