@@ -45,3 +45,14 @@ body {
 .scrollbar-hide::-webkit-scrollbar {
   display: none;
 }
+
+/* 触屏设备不画原生滚动条（分享页在手机/WebView 里滚动时不该出现系统滚动条） */
+@media (hover: none) and (pointer: coarse), (max-width: 767px) {
+  * {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  *::-webkit-scrollbar {
+    display: none;
+  }
+}

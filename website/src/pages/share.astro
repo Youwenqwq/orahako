@@ -3,8 +3,10 @@ import Layout from "../layouts/Layout.astro"
 ---
 
 <Layout title="日程 · 酸橙盒" description="酸橙盒日程分享" robots="noindex, nofollow">
-  <div class="schedule-share-root min-h-screen bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
-    <div class="mx-auto flex max-w-6xl flex-col gap-3 px-1.5 py-3 sm:px-4 sm:py-5 md:gap-4 md:px-6 md:py-6">
+  <div class="schedule-share-root min-h-dvh bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
+    <div
+      class="mx-auto flex max-w-6xl flex-col gap-3 px-1.5 pt-[max(0.75rem,env(safe-area-inset-top,0px))] pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:px-4 sm:pt-[max(1.25rem,env(safe-area-inset-top,0px))] sm:pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] md:gap-4 md:px-6 md:pt-[max(1.5rem,env(safe-area-inset-top,0px))] md:pb-[max(1.5rem,env(safe-area-inset-bottom,0px))]"
+    >
       <!-- Compact Single-Row Toolbar (matches Schedule page) -->
       <header class="flex items-center justify-between gap-2 px-1.5 sm:px-0">
         <div class="flex min-w-0 flex-1 items-center gap-2">
@@ -578,6 +580,8 @@ import Layout from "../layouts/Layout.astro"
     const attributionEl = document.getElementById("share-attribution")!
 
     let suppressCardClickUntil = 0
+    /* 今天在表格里的列号（0..6）；不在当前周则为 null。用于首屏自动定位。 */
+    let todayColumnIndex: number | null = null
 
     function displayItemTitle(item: SharedItem): string {
       return item.category === "busy" ? dict.catBusy : item.title
@@ -882,6 +886,16 @@ import Layout from "../layouts/Layout.astro"
         bodyGridEl.append(col)
       }
 
+      // 记录今天的列，供首屏自动定位
+      todayColumnIndex = weekMonday
+        ? (() => {
+            const idx = Array.from({ length: 7 }, (_, i) => formatIsoDate(addDays(weekMonday, i))).findIndex(
+              (iso) => iso === todayIso
+            )
+            return idx >= 0 ? idx : null
+          })()
+        : null
+
       // Sync controls
       const weekIdx = availableWeeks.indexOf(week)
       weekSelect.value = String(week)
@@ -1093,6 +1107,36 @@ import Layout from "../layouts/Layout.astro"
         mainEl.classList.add("share-enter")
 
         setWeek(activeWeek)
+
+        // 首屏自动定位：链接打开后直接看到「今天的日程」，而不是停在标题下面。
+        // 仅当表格高于视口、且用户还没自己滚动时才动，避免抢滚动控制权。
+        requestAnimationFrame(() => {
+          const viewport = window.innerHeight
+          if (window.scrollY > 4) return
+          if (scheduleCardEl.getBoundingClientRect().height <= viewport - 16) return
+
+          const col =
+            todayColumnIndex !== null
+              ? (bodyGridEl.children[todayColumnIndex + 1] as HTMLElement | undefined)
+              : undefined
+          const firstCard = col?.querySelector<HTMLElement>("button") ?? null
+          if (firstCard) {
+            const rect = firstCard.getBoundingClientRect()
+            // 今天的内容已经在首屏里 → 不折腾
+            if (rect.top >= 0 && rect.bottom <= viewport) return
+            const cardTop = window.scrollY + scheduleCardEl.getBoundingClientRect().top
+            // 往上找一点，让卡片落在视口 1/3 处；但不能滚过表头，否则星期看不到了
+            const wanted = window.scrollY + rect.top - viewport * 0.32
+            const clamped = Math.max(0, Math.min(wanted, cardTop - 8))
+            if (clamped > window.scrollY + 4) {
+              window.scrollTo({ top: Math.round(clamped), behavior: "auto" })
+            }
+            return
+          }
+          // 今天这周没有课：至少把表格顶端露出来
+          const top = headerGridEl.getBoundingClientRect().top - 12
+          if (top > 8) window.scrollTo({ top: Math.round(window.scrollY + top), behavior: "auto" })
+        })
       } catch {
         showError(dict.errNetwork)
       }

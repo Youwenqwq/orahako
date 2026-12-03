@@ -173,9 +173,8 @@
   }
 }
 
-@custom-media --mobile (max-width: 767px);
-
-@media (--mobile) {
+/* 触屏设备（含 Android WebView / iOS Safari、平板横屏）不画原生滚动条；桌面保留系统滚动条 */
+@media (hover: none) and (pointer: coarse), (max-width: 767px) {
   * {
     scrollbar-width: none;
     -ms-overflow-style: none;
