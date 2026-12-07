@@ -1,9 +1,11 @@
 import { CapacitorHttp, type HttpOptions, type HttpResponseType } from "@capacitor/core"
 import {
   bytesToBase64,
+  callMacOSBridge,
   extractSetCookies,
   followRedirects,
   isCapacitor,
+  isMacOSApp,
   isRequestScopedCookie,
   MAX_COOKIE_REDIRECTS,
   mergeScopedCookies,
@@ -20,6 +22,18 @@ export const DEFAULT_PROXY_PATH = "/api/proxy"
 
 const DEFAULT_ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8"
 const DEFAULT_ACCEPT_LANGUAGE = "zh-CN,zh;q=0.9,en;q=0.8"
+const MACOS_HTTP_MANAGED_HEADERS = {
+  "accept-encoding": true,
+  connection: true,
+  "content-length": true,
+  host: true,
+  "proxy-authorization": true,
+  "proxy-connection": true,
+  te: true,
+  trailer: true,
+  "transfer-encoding": true,
+  upgrade: true,
+}
 
 export interface TransportOptions {
   readonly proxyPath?: string
@@ -284,6 +298,82 @@ function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T>
   })
 }
 
+interface MacOSHttpReply {
+  readonly status: number
+  readonly url: string
+  readonly headers: HttpResponse["headers"]
+  readonly bodyBase64: string
+}
+
+function decodeBase64Buffer(base64: string): ArrayBuffer {
+  const binary = atob(base64)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+  return bytes.buffer
+}
+
+async function postMacOSHttp(req: HttpRequest): Promise<MacOSHttpReply> {
+  if (req.signal?.aborted) {
+    throw new DOMException("The operation was aborted.", "AbortError")
+  }
+  const headers: Record<string, string> = {}
+  for (const [name, value] of Object.entries(req.headers ?? {})) {
+    const lower = name.toLowerCase()
+    if (lower === "cookie" || Object.hasOwn(MACOS_HTTP_MANAGED_HEADERS, lower)) continue
+    headers[lower] = value
+  }
+  const cookie = mergeScopedCookies(extractHeaderCookie(req.headers), req.url, req.cookies)
+  if (cookie) headers.cookie = cookie
+  const ua = headers["user-agent"] === undefined ? defaultUserAgent() : ""
+  if (ua) headers["user-agent"] = ua
+  headers.accept ??= DEFAULT_ACCEPT
+  headers["accept-language"] ??= DEFAULT_ACCEPT_LANGUAGE
+
+  const allowsBody = req.method !== "GET" && req.method !== "HEAD"
+  const requestBody = allowsBody ? req.body : undefined
+  let bodyBase64: string | undefined
+  if (typeof FormData !== "undefined" && requestBody instanceof FormData) {
+    // Fetch's multipart encoder handles the boundary, filenames and binary data
+    // without making a Web request.
+    const body = new Response(requestBody)
+    headers["content-type"] = body.headers.get("content-type")!
+    const bytes = await body.arrayBuffer()
+    if (req.signal?.aborted) {
+      throw new DOMException("The operation was aborted.", "AbortError")
+    }
+    bodyBase64 = bytesToBase64(new Uint8Array(bytes))
+  } else if (requestBody !== undefined) {
+    headers["content-type"] ??=
+      typeof requestBody === "string"
+        ? "text/plain;charset=UTF-8"
+        : "application/x-www-form-urlencoded;charset=UTF-8"
+    bodyBase64 = bytesToBase64(new TextEncoder().encode(requestBody.toString()))
+  }
+
+  return callMacOSBridge("http", {
+    url: stripUrlFragment(req.url),
+    method: req.method,
+    headers,
+    ...(bodyBase64 !== undefined ? { bodyBase64 } : {}),
+    timeoutMs: req.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+  })
+}
+
+async function macOSHttpSend(req: HttpRequest): Promise<HttpResponse> {
+  if (req.signal?.aborted) {
+    throw new DOMException("The operation was aborted.", "AbortError")
+  }
+  const response = await raceWithAbort(postMacOSHttp(req), req.signal)
+  let text: string | undefined
+  return {
+    status: response.status,
+    headers: response.headers,
+    url: response.url,
+    text: async () => (text ??= new TextDecoder().decode(decodeBase64Buffer(response.bodyBase64))),
+    arrayBuffer: async () => decodeBase64Buffer(response.bodyBase64),
+  }
+}
+
 async function capacitorHttpSend(req: HttpRequest): Promise<HttpResponse> {
   if (typeof CapacitorHttp?.request !== "function") {
     throw new Error("CapacitorHttp not available")
@@ -385,10 +475,7 @@ async function capacitorHttpSend(req: HttpRequest): Promise<HttpResponse> {
     arrayBuffer: async () => {
       const data: unknown = response.data
       if (isBase64) {
-        const binary = atob(String(data ?? ""))
-        const bytes = new Uint8Array(binary.length)
-        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
-        return bytes.buffer
+        return decodeBase64Buffer(String(data ?? ""))
       }
       const encoder = new TextEncoder()
       return encoder.encode(String(data ?? "")).buffer
@@ -400,6 +487,9 @@ export async function executeTransportHop(
   req: HttpRequest,
   options?: TransportOptions
 ): Promise<HttpResponse> {
+  if (isMacOSApp()) {
+    return req.transport === "direct" ? directHttpSend(req) : macOSHttpSend(req)
+  }
   const native = (options?.isNative ?? isCapacitor)()
   if (native) {
     return capacitorHttpSend(req)
@@ -416,7 +506,7 @@ export async function executeStatelessTransport(
   options?: TransportOptions
 ): Promise<HttpResponse> {
   const native = (options?.isNative ?? isCapacitor)()
-  if (req.redirect === "manual" || (!native && req.transport === "direct")) {
+  if (req.redirect === "manual" || ((!native || isMacOSApp()) && req.transport === "direct")) {
     return executeTransportHop(req, options)
   }
 

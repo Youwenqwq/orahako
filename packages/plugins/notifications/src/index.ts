@@ -1,5 +1,5 @@
 import { Bell } from "lucide-react"
-import { definePlugin, PLUGIN_API_VERSION } from "@orahako/sdk"
+import { definePlugin, isMacOSApp, PLUGIN_API_VERSION } from "@orahako/sdk"
 import {
   AcademicPollingController,
   BACKGROUND_TASKS_CAPABILITY,
@@ -117,6 +117,7 @@ export const notificationsPlugin = definePlugin({
             slotsSnapshot: slots.state,
           },
           isNative: () => native.isNative,
+          showAndroidPermissions: () => !isMacOSApp(),
           checkBatteryOptimization: () => controller.checkBatteryOptimization(),
           requestBatteryOptimizationExemption: () => native.requestBatteryOptimizationExemption(),
           checkExactAlarmPermission: () => controller.checkExactAlarmPermission(),

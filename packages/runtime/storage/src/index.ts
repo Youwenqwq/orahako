@@ -1,5 +1,6 @@
 import {
   definePlugin,
+  isMacOSApp,
   PLUGIN_API_VERSION,
   PLUGIN_SERVICE_SCOPE,
   type Context,
@@ -65,30 +66,35 @@ export function createScopedStorage(
 ): PluginStorageService {
   const localBackend = adapters?.local ?? createLocalStorageAdapter()
   const secureBackend = adapters?.secure ?? createSecureStorageAdapter()
-  const mediaFs = adapters?.mediaFs ?? createCapacitorMediaFs()
+  const mediaFs = adapters?.mediaFs ?? defaultMediaFs()
   return {
     local: createNamespacedKeyValueStorage(pluginId, localBackend),
     secure: createNamespacedKeyValueStorage(pluginId, secureBackend),
-    mediaFs,
+    ...(mediaFs ? { mediaFs } : {}),
   }
+}
+
+function defaultMediaFs(): LocalMediaNativeFs | undefined {
+  // Use the SDK's IndexedDB media store on macOS, not Capacitor Filesystem.
+  return isMacOSApp() ? undefined : createCapacitorMediaFs()
 }
 
 export class NamespacedStorageService implements ScopedPluginService<PluginStorageService> {
   private readonly localBackend: PluginKeyValueStorage
   private readonly secureBackend: PluginKeyValueStorage
-  private readonly mediaFs: LocalMediaNativeFs
+  private readonly mediaFs: LocalMediaNativeFs | undefined
 
   constructor(adapters?: ScopedStorageAdapters) {
     this.localBackend = adapters?.local ?? createLocalStorageAdapter()
     this.secureBackend = adapters?.secure ?? createSecureStorageAdapter()
-    this.mediaFs = adapters?.mediaFs ?? createCapacitorMediaFs()
+    this.mediaFs = adapters?.mediaFs ?? defaultMediaFs()
   }
 
   [PLUGIN_SERVICE_SCOPE](_ctx: Context, manifest: PluginManifest): PluginStorageService {
     return createScopedStorage(manifest.id, {
       local: this.localBackend,
       secure: this.secureBackend,
-      mediaFs: this.mediaFs,
+      ...(this.mediaFs ? { mediaFs: this.mediaFs } : {}),
     })
   }
 }

@@ -1,7 +1,8 @@
 import {
   createWidgetService,
   definePlugin,
-  isCapacitor,
+  isMacOSApp,
+  isNativeApp,
   loadNativeCapabilities,
   nativeCapabilities,
   PLUGIN_API_VERSION,
@@ -53,7 +54,7 @@ function encodeBytesToBase64(bytes: Uint8Array): string {
 }
 
 export function createNativeService(options: NativeServiceOptions = {}): PluginNativeService {
-  const checkNative = options.isNative ?? isCapacitor
+  const checkNative = options.isNative ?? isNativeApp
   const capabilities = options.capabilities ?? nativeCapabilities
   const ensureLoaded = options.loadCapabilities ?? loadNativeCapabilities
 
@@ -93,7 +94,7 @@ export function createNativeService(options: NativeServiceOptions = {}): PluginN
       return (await Notification.requestPermission()) === "granted"
     },
     async requestExactAlarmPermission(): Promise<boolean> {
-      if (!checkNative()) return false
+      if (isMacOSApp() || !checkNative()) return false
       const current = await callNotifications<{ granted?: boolean }>("checkExactAlarmPermission")
       if (current?.granted === true) return true
       const requested = await callNotifications<{ granted?: boolean }>(
@@ -102,7 +103,7 @@ export function createNativeService(options: NativeServiceOptions = {}): PluginN
       return requested?.granted === true
     },
     async requestBatteryOptimizationExemption(): Promise<boolean> {
-      if (!checkNative()) return false
+      if (isMacOSApp() || !checkNative()) return false
       const current = await callNotifications<{ ignored?: boolean }>("checkBatteryOptimization")
       if (current?.ignored === true) return true
       const requested = await callNotifications<{ ignored?: boolean }>(
@@ -116,7 +117,7 @@ export function createNativeService(options: NativeServiceOptions = {}): PluginN
 export const nativeRuntimePlugin = definePlugin({
   manifest: {
     id: "orahako.runtime.native",
-    name: "Capacitor native capabilities",
+    name: "Native capabilities",
     version: "1.0.0",
     apiVersion: PLUGIN_API_VERSION,
     kind: "runtime",

@@ -34,6 +34,7 @@ const nextConfig = {
     NEXT_PUBLIC_APP_BUILD: gitHash,
     // 仅 EdgeOne PWA 部署脚本设置；Android/Capacitor 构建保持空值。
     NEXT_PUBLIC_APP_DEPLOYMENT: process.env.APP_DEPLOYMENT || "",
+    NEXT_PUBLIC_ORAHAKO_MACOS: process.env.APP_DEPLOYMENT === "macos" ? "1" : "",
   },
 }
 

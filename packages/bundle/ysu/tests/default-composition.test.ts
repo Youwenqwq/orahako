@@ -116,6 +116,29 @@ describe("default composition", () => {
     expect(plugins.some(({ manifest }) => manifest.id === "orahako.activation")).toBe(false)
   })
 
+  it("keeps desktop schedule and Mac capabilities active without Android OTA or activation", async () => {
+    vi.stubGlobal("fetch", async () => new Response(null, { status: 503 }))
+    const macOS = createDefaultCompositionSource({ deployment: "macos" })
+    const host = new PluginHost(macOS, {
+      platformModules,
+      packages: new PluginPackageStore({ backend: createMemoryPackageBackend() }),
+    })
+
+    try {
+      await host.bootstrap()
+      expect([...host.loadErrors]).toEqual([])
+      expect(host.runtime.get("orahako.desktop.schedule")?.status).toBe("active")
+      expect(host.runtime.context.get("schedule")).toBeDefined()
+      expect(host.runtime.context.get("updater")).toBeUndefined()
+      expect(host.runtime.get("orahako.activation")).toBeUndefined()
+      expect(macOS.composition.nativeCapabilities).toContain("reminders.classes@1")
+      expect(macOS.composition.nativeCapabilities).not.toContain("widgets.generic@1")
+    } finally {
+      host.dispose()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it("boots and registers the protected YSU provider", async () => {
     vi.stubGlobal("fetch", async () => new Response(null, { status: 503 }))
     const host = new PluginHost(defaultCompositionSource, {

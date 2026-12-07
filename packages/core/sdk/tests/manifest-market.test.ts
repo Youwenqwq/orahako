@@ -161,6 +161,30 @@ describe("marketplace index validation & v1 release selection", () => {
     ],
   }
 
+  it("selects portable Web and explicit Mac releases, never Android-only or missing capabilities", () => {
+    const base = mixedPlugin.versions[3]!
+    const plugin: MarketplacePlugin = {
+      ...mixedPlugin,
+      versions: [
+        { ...base, version: "4.0.0", platforms: ["android"] },
+        {
+          ...base,
+          version: "3.0.0",
+          platforms: ["web"],
+          nativeCapabilities: ["widgets.generic@1"],
+        },
+        { ...base, version: "2.0.0", platforms: ["macos"], nativeCapabilities: ["native.files@1"] },
+        { ...base, version: "1.0.0", platforms: ["web"] },
+      ],
+    }
+    const parsed = validateMarketplaceIndex({ ...marketJson, plugins: [plugin] }).plugins[0]!
+    expect(selectCompatibleRelease(parsed, "0.15.0", "macos")?.version).toBe("1.0.0")
+    expect(selectCompatibleRelease(parsed, "0.15.0", "macos", ["native.files@1"])?.version).toBe(
+      "2.0.0"
+    )
+    expect(selectCompatibleRelease(parsed, "0.15.0", "android")?.version).toBe("4.0.0")
+  })
+
   it("accepts historical positive-integer apiVersion releases in validateMarketplaceIndex", () => {
     const parsed = validateMarketplaceIndex(marketJson)
     expect(parsed.plugins[0]?.versions.map((v) => v.apiVersion)).toEqual([2, 1, 1, 1])

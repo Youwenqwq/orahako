@@ -437,6 +437,74 @@ export function isCapacitor(): boolean {
   }
 }
 
+const MACOS_APP_ORIGIN = "http://127.0.0.1:17347"
+
+/**
+ * Identifies the desktop build, including a broken host whose bridge is missing.
+ * Bridge calls still verify the frame, origin and handler at the point of use.
+ */
+export function isMacOSApp(): boolean {
+  if (typeof window === "undefined") return false
+  if (window.location?.origin === MACOS_APP_ORIGIN) return true
+  try {
+    return process.env.NEXT_PUBLIC_ORAHAKO_MACOS === "1"
+  } catch {
+    // Non-Next.js consumers may not replace the build flag or provide `process`.
+    return false
+  }
+}
+
+/** Detects a Capacitor or Orahako macOS host without conflating their APIs. */
+export function isNativeApp(): boolean {
+  return isMacOSApp() || isCapacitor()
+}
+
+type MacOSBridgeOperation =
+  | "http"
+  | "storage.get"
+  | "storage.set"
+  | "storage.remove"
+  | "native.describe"
+  | "native.acquire"
+  | "native.release"
+  | "native.invoke"
+
+type MacOSWindow = Window & {
+  readonly webkit?: {
+    readonly messageHandlers?: {
+      readonly orahakoNative?: {
+        postMessage(message: {
+          operation: MacOSBridgeOperation
+          payload: object
+        }): Promise<unknown> | undefined
+      }
+    }
+  }
+}
+
+/** Sends an operation to the desktop host; never delegates to a Web implementation. */
+export async function callMacOSBridge<T>(
+  operation: MacOSBridgeOperation,
+  payload: object
+): Promise<T> {
+  if (
+    typeof window === "undefined" ||
+    window.location?.origin !== MACOS_APP_ORIGIN ||
+    window.top !== window
+  ) {
+    throw new Error("The macOS native bridge is only available in the app's main frame")
+  }
+  const handler = (window as MacOSWindow).webkit?.messageHandlers?.orahakoNative
+  if (typeof handler?.postMessage !== "function") {
+    throw new Error("The macOS native bridge is unavailable")
+  }
+  const reply = handler.postMessage({ operation, payload })
+  if (typeof reply?.then !== "function") {
+    throw new Error("The macOS native bridge did not return a reply promise")
+  }
+  return reply as Promise<T>
+}
+
 /** Tablets have a shorter screen edge >= 600 CSS pixels (covers budget tablets). */
 export function isTablet(): boolean {
   if (typeof window === "undefined") return false
@@ -496,9 +564,31 @@ const webImplementation: OrahakoNativePlugin = {
   },
 }
 
-const nativeCompanion = registerPlugin<OrahakoNativePlugin>("OrahakoNative", {
+const capacitorCompanion = registerPlugin<OrahakoNativePlugin>("OrahakoNative", {
   web: () => Promise.resolve(webImplementation),
 })
+
+const macOSCompanion: OrahakoNativePlugin = {
+  async getSupportedAbis() {
+    return { supportedAbis: [] }
+  },
+  describe: () => callMacOSBridge("native.describe", {}),
+  acquire: (options) => callMacOSBridge("native.acquire", options),
+  release: (options) => callMacOSBridge("native.release", options),
+  invoke: <T>({ id, method, payload }: Parameters<OrahakoNativePlugin["invoke"]>[0]) =>
+    callMacOSBridge<T>("native.invoke", {
+      id,
+      method,
+      ...(payload !== undefined ? { payload } : {}),
+    }),
+  async addListener() {
+    throw new Error("Native capability events are unavailable in the macOS app")
+  },
+}
+
+function currentCompanion(): OrahakoNativePlugin {
+  return isMacOSApp() ? macOSCompanion : capacitorCompanion
+}
 
 export interface NativeCompanionService extends OrahakoNativePlugin {
   invokeCapability<T = Record<string, unknown>>(
@@ -510,29 +600,29 @@ export interface NativeCompanionService extends OrahakoNativePlugin {
 
 export const NativeCompanion: NativeCompanionService = {
   getSupportedAbis() {
-    return nativeCompanion.getSupportedAbis()
+    return currentCompanion().getSupportedAbis()
   },
   describe() {
-    return nativeCompanion.describe()
+    return currentCompanion().describe()
   },
   acquire(options) {
-    return nativeCompanion.acquire(options)
+    return currentCompanion().acquire(options)
   },
   release(options) {
-    return nativeCompanion.release(options)
+    return currentCompanion().release(options)
   },
   invoke<T>(options: {
     id: string
     method: string
     payload?: Record<string, unknown>
   }): Promise<T> {
-    return nativeCompanion.invoke<T>(options)
+    return currentCompanion().invoke<T>(options)
   },
   addListener(eventName, listener) {
-    return nativeCompanion.addListener(eventName, listener)
+    return currentCompanion().addListener(eventName, listener)
   },
   invokeCapability<T>(id: string, method: string, payload?: Record<string, unknown>): Promise<T> {
-    return nativeCompanion.invoke<T>({ id, method, payload })
+    return currentCompanion().invoke<T>({ id, method, payload })
   },
 }
 

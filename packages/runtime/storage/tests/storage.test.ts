@@ -139,6 +139,77 @@ describe("@orahako/runtime-storage", () => {
     }
   })
 
+  it("keeps desktop secure values isolated in Keychain and surfaces access failures", async () => {
+    const webStorage = createMockWebStorage()
+    vi.stubGlobal("localStorage", webStorage)
+    const keychain = new Map<string, string>()
+    let locked = false
+    vi.stubGlobal("window", {
+      location: { origin: "http://127.0.0.1:17347" },
+      get top(): unknown {
+        return this
+      },
+      webkit: {
+        messageHandlers: {
+          orahakoNative: {
+            async postMessage({
+              operation,
+              payload,
+            }: {
+              operation: string
+              payload: { name: string; value: string }
+            }) {
+              if (locked) throw new Error("KEYCHAIN_LOCKED_OR_NO_UI: unlock Keychain")
+              if (operation === "storage.get") return { value: keychain.get(payload.name) ?? null }
+              if (operation === "storage.set") keychain.set(payload.name, payload.value)
+              if (operation === "storage.remove") keychain.delete(payload.name)
+              return {}
+            },
+          },
+        },
+      },
+    })
+
+    const alpha = createScopedStorage("plugin.alpha")
+    const beta = createScopedStorage("plugin.beta")
+    const legacyKey = formatPluginStorageKey("plugin.alpha", "token")
+    webStorage.setItem(legacyKey, "stale-web-value")
+    await expect(alpha.secure.getItem("token")).resolves.toBeNull()
+    await alpha.secure.setItem("token", "alpha-secret")
+    await beta.secure.setItem("token", "beta-secret")
+    await alpha.secure.removeItem("token")
+    await expect(beta.secure.getItem("token")).resolves.toBe("beta-secret")
+    await expect(alpha.secure.getItem("token")).resolves.toBeNull()
+
+    locked = true
+    await expect(alpha.secure.getItem("token")).rejects.toThrow("KEYCHAIN_LOCKED_OR_NO_UI")
+    await expect(alpha.secure.setItem("token", "do-not-store")).rejects.toThrow(
+      "KEYCHAIN_LOCKED_OR_NO_UI"
+    )
+    expect(webStorage.getItem(legacyKey)).toBe("stale-web-value")
+    expect(secureMocks.invokeCapability).not.toHaveBeenCalled()
+  })
+
+  it("does not read, write, or delete Web credentials if a macOS window loses its secure bridge", async () => {
+    const webStorage = createMockWebStorage()
+    vi.stubGlobal("localStorage", webStorage)
+    vi.stubGlobal("window", {
+      location: { origin: "http://127.0.0.1:17347" },
+      get top(): unknown {
+        return this
+      },
+    })
+    const key = formatPluginStorageKey("plugin.alpha", "password")
+    webStorage.setItem(key, "stale-web-value")
+    const { secure } = createScopedStorage("plugin.alpha")
+    await expect(secure.getItem("password")).rejects.toThrow("native bridge is unavailable")
+    await expect(secure.setItem("password", "do-not-store")).rejects.toThrow(
+      "native bridge is unavailable"
+    )
+    await expect(secure.removeItem("password")).rejects.toThrow("native bridge is unavailable")
+    expect(webStorage.getItem(key)).toBe("stale-web-value")
+  })
+
   it("falls back to instance-local memory in non-DOM and quota-exceeded environments without singleton leakage", async () => {
     vi.stubGlobal("localStorage", undefined)
 

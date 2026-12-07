@@ -46,6 +46,29 @@ function encodeProxySetCookie(cookies: readonly string[]): string {
   return btoa(bin)
 }
 
+type MacOSHttpMessage = {
+  operation: "http"
+  payload: {
+    url: string
+    method: string
+    headers: Record<string, string>
+    bodyBase64?: string
+  }
+}
+
+function stubMacOSWindow(
+  postMessage?: (message: MacOSHttpMessage) => Promise<unknown>,
+  origin = "http://127.0.0.1:17347"
+): void {
+  vi.stubGlobal("window", {
+    location: { origin },
+    get top(): unknown {
+      return this
+    },
+    webkit: { messageHandlers: { orahakoNative: postMessage && { postMessage } } },
+  })
+}
+
 describe("SimpleCookieJar", () => {
   it("matches domain, path, secure, and expiry rules with longest-path deduplication", async () => {
     const jar = new SimpleCookieJar()
@@ -152,6 +175,7 @@ describe("httpRuntimePlugin waterfall pipeline, proxy & native transports, and f
   afterEach(() => {
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
   })
 
   it("chains http/request and http/response waterfalls in registration order and cleans up stopped interceptors", async () => {
@@ -1450,5 +1474,122 @@ describe("httpRuntimePlugin waterfall pipeline, proxy & native transports, and f
       runtime.dispose()
       vi.unstubAllGlobals()
     }
+  })
+
+  it("sends multipart with the matching boundary and preserves repeated fields and binary data on macOS", async () => {
+    const form = new FormData()
+    form.append("school", "燕山大学")
+    form.append("school", "YSU")
+    form.append("file", new Blob([new Uint8Array([0, 255, 128])], { type: "image/png" }), "a.png")
+    const postMessage = vi.fn(async ({ payload }: MacOSHttpMessage) => {
+      const bytes = Uint8Array.from(atob(payload.bodyBase64!), (char) => char.charCodeAt(0))
+      const received = await new Response(bytes, { headers: payload.headers }).formData()
+      expect(received.getAll("school")).toEqual(["燕山大学", "YSU"])
+      const file = received.get("file") as File
+      expect(file.name).toBe("a.png")
+      expect(file.type).toBe("image/png")
+      expect(new Uint8Array(await file.arrayBuffer())).toEqual(new Uint8Array([0, 255, 128]))
+      return { status: 200, url: payload.url, headers: {}, bodyBase64: btoa("\x00\xff\x80") }
+    })
+    stubMacOSWindow(postMessage)
+
+    const response = await executeStatelessTransport({
+      method: "POST",
+      url: "https://cer.ysu.edu.cn/upload",
+      headers: { "Content-Type": "multipart/form-data; boundary=stale" },
+      body: form,
+      redirect: "manual",
+    })
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(new Uint8Array([0, 255, 128]))
+  })
+
+  it("resends only scoped cookies and strips credentials and the POST body after a macOS redirect", async () => {
+    const loginUrl = "https://cer.ysu.edu.cn/login"
+    const nextUrl = "https://jwxt.ysu.edu.cn/welcome"
+    const postMessage = vi.fn(async ({ payload }: MacOSHttpMessage) => {
+      if (payload.url === loginUrl) {
+        expect(payload.method).toBe("POST")
+        expect(payload.headers["content-type"]).toBe(
+          "application/x-www-form-urlencoded;charset=UTF-8"
+        )
+        expect(atob(payload.bodyBase64!)).toBe("school=%E7%87%95%E5%B1%B1+YSU")
+        return {
+          status: 302,
+          url: loginUrl,
+          headers: {
+            location: nextUrl,
+            "set-cookie": [
+              "SSO=shared; Domain=ysu.edu.cn; Path=/; Secure",
+              "CAS=private; Path=/; Secure",
+            ],
+          },
+          bodyBase64: "",
+        }
+      }
+      expect(payload.url).toBe(nextUrl)
+      expect(payload.method).toBe("GET")
+      expect(payload.headers.cookie).toBe("SSO=shared")
+      expect(payload.headers.authorization).toBeUndefined()
+      expect(payload.headers["content-type"]).toBeUndefined()
+      expect(payload.bodyBase64).toBeUndefined()
+      return { status: 200, url: nextUrl, headers: {}, bodyBase64: btoa("welcome") }
+    })
+    stubMacOSWindow(postMessage)
+
+    const response = await executeStatelessTransport({
+      method: "POST",
+      url: loginUrl,
+      headers: { Authorization: "Bearer initial", Cookie: "MANUAL=private" },
+      body: new URLSearchParams({ school: "燕山 YSU" }),
+      redirect: "follow",
+    })
+    expect(response.url).toBe(nextUrl)
+    expect(await response.text()).toBe("welcome")
+  })
+
+  it("does not send school traffic through the Web proxy when the macOS bridge is unavailable", async () => {
+    const fetchSpy = vi.fn()
+    vi.stubGlobal("fetch", fetchSpy)
+    const request = {
+      method: "GET",
+      url: "https://cer.ysu.edu.cn/login",
+      redirect: "manual",
+    } as const
+
+    stubMacOSWindow()
+    await expect(executeStatelessTransport(request)).rejects.toThrow("native bridge is unavailable")
+
+    vi.stubEnv("NEXT_PUBLIC_ORAHAKO_MACOS", "1")
+    const wrongOriginBridge = vi.fn()
+    stubMacOSWindow(wrongOriginBridge, "http://localhost:17347")
+    await expect(executeStatelessTransport(request)).rejects.toThrow("app's main frame")
+    expect(wrongOriginBridge).not.toHaveBeenCalled()
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it("aborts JS waiting without issuing a request before dispatch or a redirect after a late reply", async () => {
+    const dispatched = Promise.withResolvers<void>()
+    const reply = Promise.withResolvers<unknown>()
+    const postMessage = vi.fn(() => {
+      dispatched.resolve()
+      return reply.promise
+    })
+    stubMacOSWindow(postMessage)
+    const controller = new AbortController()
+    const url = "https://cer.ysu.edu.cn/login"
+    const request = { method: "GET", url, redirect: "follow", signal: controller.signal } as const
+
+    const pending = executeStatelessTransport(request)
+    await dispatched.promise
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" })
+    reply.resolve({
+      status: 302,
+      url,
+      headers: { location: "/next" },
+      bodyBase64: "",
+    })
+    await expect(executeStatelessTransport(request)).rejects.toMatchObject({ name: "AbortError" })
+    expect(postMessage).toHaveBeenCalledTimes(1)
   })
 })

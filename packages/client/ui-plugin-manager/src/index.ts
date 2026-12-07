@@ -1,6 +1,6 @@
 import {
   definePlugin,
-  isCapacitor,
+  getPluginPlatform,
   type MarketplaceIndex,
   type ObservableSource,
   type PluginEnvironmentSnapshot,
@@ -208,7 +208,7 @@ export const pluginManagerPlugin = definePlugin({
             },
             setActiveTab: controller.setActiveTab,
             isSafeMode: () => ctx.packageRuntime.safeMode?.() ?? false,
-            getPlatform: () => (isCapacitor() ? "android" : "web"),
+            getPlatform: getPluginPlatform,
             registerPullRefresh: (handler) => {
               pullRefreshHandler = handler
             },
@@ -255,7 +255,7 @@ export const pluginManagerPlugin = definePlugin({
           getAppVersion: () => ctx.packageRuntime.appVersion?.() ?? "0.0.0",
           getNativeCapabilities: () => ctx.packageRuntime.nativeCapabilities(),
           getLoadErrors: () => ctx.packageRuntime.loadErrors?.() ?? EMPTY_LOAD_ERRORS,
-          getPlatform: () => (isCapacitor() ? "android" : "web"),
+          getPlatform: getPluginPlatform,
           openPluginDetail: (id: string) => {
             ctx.router.push({ route: "plugin-detail", params: { id } })
           },

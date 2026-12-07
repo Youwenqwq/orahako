@@ -21,6 +21,7 @@ import {
 import {
   createObservableSource,
   definePlugin,
+  isMacOSApp,
   PLUGIN_API_VERSION,
   type ObservableSource,
   type PluginConfig,
@@ -388,6 +389,8 @@ export const schedulePlugin = definePlugin({
       category: "personal",
       entries: personalEntriesSource,
     })
+
+    const macOS = isMacOSApp()
 
     const providerStateSource = provider?.state ?? STATIC_PROVIDER_SOURCE
     const sessionStateSource = session?.state ?? STATIC_SESSION_SOURCE
@@ -999,6 +1002,7 @@ export const schedulePlugin = definePlugin({
           setWidgetAssistantPosition: (pos) =>
             settingsStore.actions.setWidgetAssistantPosition(pos),
           requestPinScheduleWidget: () => widgets.requestPin("schedule"),
+          showWidgetAssistant: !macOS,
           widgetsSettingsHref,
           openWidgetsSettings,
           openNotificationsSettings,
@@ -1026,7 +1030,7 @@ export const schedulePlugin = definePlugin({
           setShareIncludeExams: (include: boolean) =>
             settingsStore.actions.setShareIncludeExams(include),
           setShareTtlDays: (days: number) => settingsStore.actions.setShareTtlDays(days),
-          ...(controller
+          ...(controller && !macOS
             ? {
                 toggleCalendarSync: (enabled: boolean) =>
                   controller.setCalendarSyncEnabled(enabled),
@@ -1112,7 +1116,7 @@ export const schedulePlugin = definePlugin({
       TodayCoursesWidget
     )
 
-    if (native.isNative) {
+    if (native.isNative && !macOS) {
       settings.registerCategory(
         {
           id: "widgets",
@@ -1158,7 +1162,7 @@ export const schedulePlugin = definePlugin({
       )
     )
 
-    if (native.isNative) {
+    if (native.isNative && !macOS) {
       slots.inject("settings.widgets", () =>
         slots.register(
           {
@@ -1201,14 +1205,23 @@ export const schedulePlugin = definePlugin({
               },
               pluginId: SCHEDULE_PLUGIN_ID,
               isNative: () => native.isNative,
-              isLiveUpdateSupported: () => detectLiveUpdateSupported(native.isNative),
+              isLiveUpdateSupported: () => detectLiveUpdateSupported(native.isNative && !macOS),
               toggleClassReminder: (enabled) => controller.setClassReminderEnabled(enabled),
-              requestExactAlarmPermission: () => native.requestExactAlarmPermission(),
-              checkExactAlarmPermission,
+              ...(macOS
+                ? {}
+                : {
+                    requestExactAlarmPermission: () => native.requestExactAlarmPermission(),
+                    checkExactAlarmPermission,
+                  }),
               openNotificationSettings: () => controller.openNotificationSettings(),
-              toggleCalendarSync: (enabled) => controller.setCalendarSyncEnabled(enabled),
-              syncCalendarNow: () => controller.refreshCalendarSync({ force: true }),
-              clearSystemCalendar: () => controller.clearSystemCalendar(),
+              ...(macOS
+                ? {}
+                : {
+                    toggleCalendarSync: (enabled: boolean) =>
+                      controller.setCalendarSyncEnabled(enabled),
+                    syncCalendarNow: () => controller.refreshCalendarSync({ force: true }),
+                    clearSystemCalendar: () => controller.clearSystemCalendar(),
+                  }),
             }),
           },
           ClassReminderSettings
