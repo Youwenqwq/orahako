@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "next dev --turbopack",
     "build": "next build",
+    "build:macos": "node scripts/build-macos.mjs",
     "postbuild": "node scripts/generate-pwa-shell.mjs",
     "start": "next start",
     "lint": "eslint",

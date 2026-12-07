@@ -57,6 +57,7 @@ export interface NotificationSettingsInject {
     readonly slotsSnapshot: ObservableSource<PluginSlotRegistrySnapshot>
   }
   readonly isNative: () => boolean
+  readonly showAndroidPermissions?: () => boolean
   readonly checkBatteryOptimization: () => Promise<boolean | null>
   readonly requestBatteryOptimizationExemption: () => Promise<boolean>
   readonly checkExactAlarmPermission?: () => Promise<boolean | null>
@@ -91,8 +92,10 @@ export const NotificationSettingsPanel: SlotComponent<NotificationSettingsPanelP
   const [autoStartDialogOpen, setAutoStartDialogOpen] = useState(false)
 
   const native = props.isNative()
+  const androidPermissions = native && (props.showAndroidPermissions?.() ?? true)
+  const openNotificationSettings = props.openNotificationSettings
   const activeProvider = providerSnap.provider
-  const hasPollingSettings = native && hasSlice(activeProvider, "nativePolling")
+  const hasPollingSettings = androidPermissions && hasSlice(activeProvider, "nativePolling")
 
   const hasAppReminders = slotsSnapshot.contributions.some(
     (entry) => entry.slot === "settings.notifications.appReminders"
@@ -112,7 +115,7 @@ export const NotificationSettingsPanel: SlotComponent<NotificationSettingsPanelP
 
   const { checkBatteryOptimization, checkExactAlarmPermission } = props
   useEffect(() => {
-    if (!native) return
+    if (!androidPermissions) return
     let disposed = false
     let listener: { remove(): void | Promise<void> } | undefined
 
@@ -168,7 +171,7 @@ export const NotificationSettingsPanel: SlotComponent<NotificationSettingsPanelP
       }
       void listener?.remove()
     }
-  }, [native, checkBatteryOptimization, checkExactAlarmPermission])
+  }, [androidPermissions, checkBatteryOptimization, checkExactAlarmPermission])
 
   if (!visible) {
     return (
@@ -221,7 +224,7 @@ export const NotificationSettingsPanel: SlotComponent<NotificationSettingsPanelP
   return (
     <>
       <div data-notification-settings="" className="flex flex-col gap-5">
-        {native && (
+        {androidPermissions && (
           <SettingsSection title={t("permissions.sectionTitle")}>
             <GroupedList inset="icon">
               {props.requestExactAlarmPermission && (
@@ -305,6 +308,15 @@ export const NotificationSettingsPanel: SlotComponent<NotificationSettingsPanelP
                 <ChevronRight className="size-4 shrink-0 text-muted-foreground/70" />
               </button>
             </GroupedList>
+          </SettingsSection>
+        )}
+
+        {native && !androidPermissions && openNotificationSettings && (
+          <SettingsSection title={t("permissions.sectionTitle")}>
+            <Button variant="outline" onClick={() => void openNotificationSettings()}>
+              <Bell className="size-4" />
+              {t("permissions.openSettings")}
+            </Button>
           </SettingsSection>
         )}
 

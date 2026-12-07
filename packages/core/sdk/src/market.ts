@@ -8,10 +8,15 @@ import {
   type PluginManifest,
   type PluginReleaseMetadata,
 } from "./manifest"
+import { isCapacitor, isMacOSApp } from "./native"
 
-export type PluginPlatform = "web" | "android"
+export type PluginPlatform = "web" | "android" | "macos"
 export type MarketplacePluginTrust = "verified" | "unreviewed"
 
+export function getPluginPlatform(): PluginPlatform {
+  if (isMacOSApp()) return "macos"
+  return isCapacitor() ? "android" : "web"
+}
 export interface MarketplacePluginWithdrawn {
   readonly reason: string
   readonly replacedBy?: string
@@ -192,7 +197,13 @@ export function listCompatibleReleases(
 ): MarketplaceRelease[] {
   return plugin.versions
     .filter((release) => release.apiVersion === PLUGIN_API_VERSION)
-    .filter((release) => release.platforms.includes(platform))
+    .filter(
+      (release) =>
+        release.platforms.includes(platform) ||
+        (platform === "macos" &&
+          release.platforms.includes("web") &&
+          !release.nativeCapabilities?.length)
+    )
     .filter((release) =>
       (release.nativeCapabilities ?? []).every((capability) =>
         nativeCapabilities.includes(capability)
@@ -311,7 +322,7 @@ function isNonEmptyString(value: unknown): value is string {
 }
 
 function isPlatform(value: unknown): value is PluginPlatform {
-  return value === "web" || value === "android"
+  return value === "web" || value === "android" || value === "macos"
 }
 
 function isFormFactor(value: unknown): value is PluginFormFactor {

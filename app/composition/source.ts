@@ -2,6 +2,7 @@ import { academicBundle } from "@orahako/bundle-academic"
 import { platformBundle } from "@orahako/bundle-platform"
 import { ysuBundle } from "@orahako/bundle-ysu"
 import { composeBundles, type CompositionLayer, type CompositionSource } from "@orahako/sdk"
+import { desktopSchedulePlugin, DESKTOP_SCHEDULE_CAPABILITY } from "./desktop-schedule"
 import { appIdentity } from "./identity"
 import { createDefaultPlugins } from "./plugins"
 
@@ -13,15 +14,15 @@ const { name: appName, nameEn: appNameEn, deepLinkScheme } = appIdentity
 const repoUrl = "https://github.com/Youwenqwq/orahako"
 const schools = [{ id: "ysu", name: "燕山大学", nameEn: "Yanshan University" }] as const
 
-export type DeploymentTarget = "native" | "edgeone-pwa"
+export type DeploymentTarget = "native" | "edgeone-pwa" | "macos"
 
 export const EDGEONE_PWA_DEPLOYMENT = "edgeone-pwa"
 
-/** Only the EdgeOne deployment script sets this build-time marker. */
+/** The EdgeOne and macOS packaging scripts explicitly select their deployment. */
 export function resolveDeploymentTarget(
   configured: string | undefined = process.env.NEXT_PUBLIC_APP_DEPLOYMENT
 ): DeploymentTarget {
-  return configured === EDGEONE_PWA_DEPLOYMENT ? EDGEONE_PWA_DEPLOYMENT : "native"
+  return configured === EDGEONE_PWA_DEPLOYMENT || configured === "macos" ? configured : "native"
 }
 
 export interface DefaultCompositionOptions {
@@ -108,21 +109,39 @@ const edgeonePwaLayer: CompositionLayer = {
     },
   ],
 }
+const macOSLayer: CompositionLayer = {
+  id: "orahako.default.macos",
+  plugins: [
+    { id: "orahako.updater", disabled: true },
+    { id: "orahako.runtime.native-lifecycle", disabled: true },
+    { insert: [{ id: desktopSchedulePlugin.manifest.id, protected: true }] },
+  ],
+}
+
+const macOSCapabilities = [
+  "native.files@1",
+  "notifications.core@1",
+  "reminders.classes@1",
+  DESKTOP_SCHEDULE_CAPABILITY,
+] as const
 
 export function createDefaultCompositionSource(
   options: DefaultCompositionOptions = {}
 ): CompositionSource {
   const deploymentTarget = options.deployment ?? resolveDeploymentTarget()
   const pwa = deploymentTarget === EDGEONE_PWA_DEPLOYMENT
+  const macOS = deploymentTarget === "macos"
+  const composition = composeBundles(
+    "orahako.default",
+    [platformBundle, academicBundle, ysuBundle],
+    pwa ? [deployment, edgeonePwaLayer] : macOS ? [deployment, macOSLayer] : [deployment]
+  )
+  const plugins = createDefaultPlugins({ activation: pwa })
   return {
     appVersion,
     appBuild,
-    composition: composeBundles(
-      "orahako.default",
-      [platformBundle, academicBundle, ysuBundle],
-      pwa ? [deployment, edgeonePwaLayer] : [deployment]
-    ),
-    plugins: createDefaultPlugins({ activation: pwa }),
+    composition: macOS ? { ...composition, nativeCapabilities: macOSCapabilities } : composition,
+    plugins: macOS ? [...plugins, desktopSchedulePlugin] : plugins,
   }
 }
 

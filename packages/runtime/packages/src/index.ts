@@ -1,6 +1,6 @@
 import {
   definePlugin,
-  isCapacitor,
+  getPluginPlatform,
   loadPluginMarket,
   PLUGIN_API_VERSION,
   PLUGIN_SERVICE_SCOPE,
@@ -39,7 +39,7 @@ export function createMarketPluginInstaller({
   nativeCapabilities = [],
   applyBundle,
   loadMarket,
-  platform = () => (isCapacitor() ? "android" : "web"),
+  platform = getPluginPlatform,
 }: MarketPluginInstallerOptions): PluginInstallerService {
   return {
     async installFromMarket(pluginId: string): Promise<PluginManifest> {

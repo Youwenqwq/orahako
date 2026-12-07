@@ -1,5 +1,7 @@
 import {
+  callMacOSBridge,
   isCapacitor,
+  isMacOSApp,
   NATIVE_SECURE_STORAGE_CAPABILITY,
   NativeCompanion,
   type PluginKeyValueStorage,
@@ -100,26 +102,44 @@ function createCapacitorSecureBackend(): PluginKeyValueStorage {
   }
 }
 
+const macOSSecureBackend: PluginKeyValueStorage = {
+  async getItem(name) {
+    const { value } = await callMacOSBridge<{ value: string | null }>("storage.get", { name })
+    return value
+  },
+  async setItem(name, value) {
+    await callMacOSBridge("storage.set", { name, value })
+  },
+  async removeItem(name) {
+    await callMacOSBridge("storage.remove", { name })
+  },
+}
+
 /**
- * Creates a `PluginKeyValueStorage` backed by native secure storage on Capacitor
- * native platforms and a safe `localStorage` fallback on Web.
+ * Uses Keychain on macOS, native secure storage on Capacitor Android, and
+ * localStorage on Web. Missing desktop bridge and Keychain access errors are not misses.
  */
 export function createSecureStorageAdapter(
   options: SecureStorageAdapterOptions = {}
 ): PluginKeyValueStorage {
   const checkNative = options.isNative ?? isCapacitor
-  const nativeBackend = options.nativeBackend ?? createCapacitorSecureBackend()
-  const webFallback = options.webFallback ?? createLocalStorageAdapter()
+  let nativeBackend = options.nativeBackend
+  let webFallback = options.webFallback
+  const selectBackend = () => {
+    if (isMacOSApp()) return macOSSecureBackend
+    if (checkNative()) return (nativeBackend ??= createCapacitorSecureBackend())
+    return (webFallback ??= createLocalStorageAdapter())
+  }
 
   return {
     getItem(key: string): Promise<string | null> {
-      return checkNative() ? nativeBackend.getItem(key) : webFallback.getItem(key)
+      return selectBackend().getItem(key)
     },
     setItem(key: string, value: string): Promise<void> {
-      return checkNative() ? nativeBackend.setItem(key, value) : webFallback.setItem(key, value)
+      return selectBackend().setItem(key, value)
     },
     removeItem(key: string): Promise<void> {
-      return checkNative() ? nativeBackend.removeItem(key) : webFallback.removeItem(key)
+      return selectBackend().removeItem(key)
     },
   }
 }

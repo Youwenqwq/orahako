@@ -340,7 +340,7 @@ pnpm plugin pack packages/plugin-template /tmp/orahako-hello.zip
 ```
 
 Marketplace indexes use `schemaVersion: 1`; individual releases declare
-`apiVersion: 1`, `version`, `platforms` (`web` or `android`), `zipUrl`,
+`apiVersion: 1`, `version`, `platforms` (`web`, `android`, or `macos`), `zipUrl`,
 `sha256`, `size`, and `publishedAt` (with optional `minAppVersion`,
 `formFactors`, `nativeCapabilities`, `hosts`, `customHosts`, `inject`,
 `provides`, and `requires`). Always derive those shared release fields from the

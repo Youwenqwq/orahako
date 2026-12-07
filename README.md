@@ -36,6 +36,10 @@ API v1 将通用契约与内核、运行时服务、教务能力、客户端 UI�
 
 Android 要求 8.0（API 26）及以上，系统 WebView 至少为 Chromium 111；Web 端要求 Chromium 内核高于 119。
 
+macOS 本地构建要求 Apple Silicon、macOS 14.4+ 和已安装的固定代码签名身份；不提供 APK/OTA 更新。
+macOS 教务凭据保存在本机加密文件中，密钥由系统钥匙串保护。启动时只尝试静默读取；若需要授权，从「酸橙盒 → 解锁本机凭据…」手动解锁。
+可从菜单栏查看今明日程，或用 `⌥⌘Y` 打开（被其他应用占用时用 `⌃⌥⌘Y`）；系统上课提醒须单独授予通知权限。
+
 ## 开发与验证
 
 ```sh
@@ -50,6 +54,8 @@ pnpm run build
 pnpm run build:packages
 pnpm plugin pack <plugin-directory> [output.zip]
 ```
+
+macOS 本地打包：`pnpm run build:macos`，产物为 `macos/build/酸橙盒.app`。默认使用 `YSU Client Local Signing`，可通过 `MACOS_CODESIGN_IDENTITY` 指定已安装的签名身份，通过 `MACOS_APP_OUTPUT_DIR` 指定独立输出目录。
 
 外部包的 API v1 清单、共享模块 `PLATFORM_MODULES`、独立仓库使用 `@orahako/sdk` 与 `@orahako/cli` 打包及发布流程见 [SDK 指南](packages/core/sdk/README.md) 与 [CLI 文档](packages/core/cli/README.md)。公共 npm 包（`@orahako/sdk`、`@orahako/ui-primitives`、`@orahako/academic-sdk`、`@orahako/cli`）由 `pnpm run build:packages` 构建，并通过 `pnpm run publish:packages` 发布。
 

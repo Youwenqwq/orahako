@@ -479,8 +479,8 @@ export interface ClassReminderSettingsInject {
   readonly isNative: () => boolean
   readonly isLiveUpdateSupported: () => boolean
   readonly toggleClassReminder: (enabled: boolean) => Promise<boolean>
-  readonly requestExactAlarmPermission: () => Promise<boolean>
-  readonly checkExactAlarmPermission: () => Promise<boolean>
+  readonly requestExactAlarmPermission?: () => Promise<boolean>
+  readonly checkExactAlarmPermission?: () => Promise<boolean>
   readonly openNotificationSettings?: () => Promise<boolean>
   readonly toggleCalendarSync?: (enabled: boolean) => Promise<boolean>
   readonly syncCalendarNow?: () => Promise<void>
@@ -535,7 +535,7 @@ export const ClassReminderSettings: SlotComponent<ClassReminderSettingsProps> = 
   const liveUpdateSupported = props.isLiveUpdateSupported()
 
   useEffect(() => {
-    if (!visible) return
+    if (!visible || !checkExactAlarmPermission) return
     let disposed = false
     let listener: { remove(): void | Promise<void> } | undefined
 
@@ -613,7 +613,7 @@ export const ClassReminderSettings: SlotComponent<ClassReminderSettingsProps> = 
         }
         return
       }
-      if (ok && enabled) {
+      if (ok && enabled && checkExactAlarmPermission) {
         const exactGranted = await checkExactAlarmPermission().catch(() => true)
         setExactAlarmGranted(exactGranted)
         if (!exactGranted) {
@@ -621,7 +621,7 @@ export const ClassReminderSettings: SlotComponent<ClassReminderSettingsProps> = 
             action: {
               label: t("settings.classReminderExactAlarmAction"),
               onClick: () => {
-                void props.requestExactAlarmPermission()
+                void props.requestExactAlarmPermission?.()
               },
             },
           })
@@ -643,7 +643,7 @@ export const ClassReminderSettings: SlotComponent<ClassReminderSettingsProps> = 
     awaitingExactAlarmPermission.current = true
     setLiveUpdatePermissionPending(true)
     try {
-      const granted = await props.requestExactAlarmPermission()
+      const granted = await props.requestExactAlarmPermission?.()
       if (granted) {
         awaitingExactAlarmPermission.current = false
         setClassLiveUpdateEnabled(true)
@@ -737,7 +737,7 @@ export const ClassReminderSettings: SlotComponent<ClassReminderSettingsProps> = 
                     variant="outline"
                     size="sm"
                     className="h-7 shrink-0 px-2.5 text-xs"
-                    onClick={() => void props.requestExactAlarmPermission()}
+                    onClick={() => void props.requestExactAlarmPermission?.()}
                   >
                     {t("settings.classReminderExactAlarmAction")}
                   </Button>
