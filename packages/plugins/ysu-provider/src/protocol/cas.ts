@@ -950,6 +950,47 @@ export function createCAS(ctx: YSUContext): CASProtocol {
     return result
   }
 
+  async function switchReauthType(typeCode: string): Promise<Record<string, unknown>> {
+    const casUrls = ctx.urls.cas
+    const encodedService = encodeURIComponent(casUrls.defaultLoginService)
+    const resp = await _fetch({
+      method: "POST",
+      url: casUrls.reauthType,
+      body: new URLSearchParams({
+        isMultifactor: "true",
+        reAuthType: typeCode,
+        service: casUrls.defaultLoginService,
+      }),
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Referer: `${casUrls.cerBase}/authserver/reAuthCheck/reAuthLoginView.do?isMultifactor=true&service=${encodedService}`,
+        "X-Requested-With": "XMLHttpRequest",
+      },
+      redirect: "manual",
+      timeoutMs: Math.min(timeoutMs, 15_000),
+    })
+
+    const rawText = await resp.text()
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(rawText)
+    } catch {
+      throw new CASProtocolError(`changeReAuthType returned non-JSON: ${rawText.slice(0, 200)}`)
+    }
+    if (!isPlainRecord(parsed)) {
+      throw new CASProtocolError("changeReAuthType returned invalid JSON object")
+    }
+    if (String(parsed["code"]) !== "1") {
+      const message = parsed["message"] ?? parsed["msg"]
+      throw new CASProtocolError(
+        typeof message === "string" && message
+          ? message
+          : "current account or application does not support the selected MFA method"
+      )
+    }
+    return parsed
+  }
+
   async function requestMFACode(
     username: string,
     method: MFAMethod = "cpdaily"
@@ -964,22 +1005,7 @@ export function createCAS(ctx: YSUContext): CASProtocol {
     const encodedService = encodeURIComponent(casUrls.defaultLoginService)
     const referer = `${casUrls.cerBase}/authserver/reAuthCheck/reAuthLoginView.do?isMultifactor=true&service=${encodedService}`
 
-    await _fetch({
-      method: "POST",
-      url: casUrls.reauthType,
-      body: new URLSearchParams({
-        isMultifactor: "true",
-        reAuthType: typeCode,
-        service: casUrls.defaultLoginService,
-      }),
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
-        Referer: referer,
-        "X-Requested-With": "XMLHttpRequest",
-      },
-      redirect: "manual",
-      timeoutMs: Math.min(timeoutMs, 15_000),
-    })
+    await switchReauthType(typeCode)
 
     const resp = await _fetch({
       method: "POST",
@@ -1110,12 +1136,18 @@ export function createCAS(ctx: YSUContext): CASProtocol {
 
   async function initiateWechatMFA(): Promise<WechatMFAContext> {
     const casUrls = ctx.urls.cas
+    const weixinTypeCode = mfaMethodToCode["weixin"]
+    if (!weixinTypeCode) {
+      throw new CASProtocolError("weixin MFA method is not configured")
+    }
+    await switchReauthType(weixinTypeCode)
+
     const referer = `${casUrls.cerBase}/authserver/reAuthCheck/reAuthLoginView.do?isMultifactor=true`
     const success = encodeURIComponent(casUrls.defaultLoginService)
 
     const resp = await _fetch({
       method: "GET",
-      url: `${casUrls.combinedLogin}?type=weixin&reAuth=2&success=${success}&skipTmpReAuth=true`,
+      url: `${casUrls.combinedLogin}?type=weixin&reAuth=2&success=${success}&skipTmpReAuth=false`,
       headers: {
         "User-Agent": desktopUa,
         Referer: referer,

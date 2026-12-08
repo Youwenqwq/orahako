@@ -88,4 +88,56 @@ describe("CAS auth wrapper", () => {
       status: 501,
     })
   })
+
+  it("switches the re-auth type to WeChat before requesting combinedLogin", async () => {
+    const calls: string[] = []
+    let switchBody = ""
+    const fetchWithJar = vi.fn(async (_jar, req) => {
+      if (req.url.includes("/authserver/reAuthCheck/changeReAuthType.do")) {
+        calls.push("switch")
+        switchBody = String(req.body)
+        return textResponse(req.url, JSON.stringify({ code: 1 }))
+      }
+      if (req.url.includes("/authserver/combinedLogin.do")) {
+        calls.push("combined")
+        return textResponse(req.url, "", 302, {
+          location:
+            "https://open.weixin.qq.com/connect/qrconnect?appid=wx1&state=st-1&redirect_uri=x",
+        })
+      }
+      throw new Error(`Unexpected request: ${req.url}`)
+    })
+    const httpSend = vi.fn(async (req) =>
+      textResponse(
+        req.url,
+        '<img class="qrcode" src="https://open.weixin.qq.com/connect/qrcode/wxb1c2d3">'
+      )
+    )
+    const { ctx } = createTestContext({ fetchWithJar, httpSend })
+    const auth = createCasAuth(ctx, createCAS(ctx))
+
+    await expect(auth.initiateWechatMFA()).resolves.toMatchObject({
+      uuid: "wxb1c2d3",
+      state: "st-1",
+    })
+    expect(calls).toEqual(["switch", "combined"])
+    expect(switchBody).toContain("reAuthType=8")
+    const combinedUrl = String(fetchWithJar.mock.calls[1]![1].url)
+    expect(combinedUrl).toContain("type=weixin&reAuth=2")
+    expect(combinedUrl).toContain("skipTmpReAuth=false")
+  })
+
+  it("surfaces the server message when WeChat re-auth is unavailable", async () => {
+    const fetchWithJar = vi.fn(async (_jar, req) =>
+      textResponse(req.url, JSON.stringify({ code: 0, message: "微信登录未开通" }))
+    )
+    const { ctx } = createTestContext({ fetchWithJar })
+    const auth = createCasAuth(ctx, createCAS(ctx))
+
+    await expect(auth.initiateWechatMFA()).rejects.toMatchObject({
+      code: ProviderErrorCode.BACKEND_PROTOCOL_ERROR,
+      message: "微信登录未开通",
+    })
+    expect(fetchWithJar).toHaveBeenCalledTimes(1)
+  })
 })
