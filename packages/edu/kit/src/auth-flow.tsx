@@ -596,6 +596,12 @@ export function MfaFlow({
     }
   }, [auth.discoverMfaMethods])
 
+  useEffect(() => {
+    if (activeMfaMethod === mfaMethod) return
+    setMfaMethodCode("")
+    setMfaHint("")
+  }, [activeMfaMethod, mfaMethod])
+
   function handleBack() {
     stopWechatPolling()
     onBack()
@@ -744,7 +750,7 @@ export function MfaFlow({
           }}
         >
           {availableMfaMethods.map((methodItem) => {
-            const active = mfaMethod === methodItem
+            const active = activeMfaMethod === methodItem
             const translated = renderMfaMethodLabel(methodItem, t)
             const label =
               translated === methodItem
