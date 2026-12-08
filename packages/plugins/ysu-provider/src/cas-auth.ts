@@ -22,6 +22,7 @@ import {
   NotAuthenticatedError,
   type CASProtocol,
   type MFAChallenge,
+  type MfaMethodProbe,
   type WechatMFAContext,
 } from "./protocol/cas"
 import { checkRateLimit, recordLoginAttempt } from "./rate-limit"
@@ -41,6 +42,7 @@ export interface CasAuthApi {
   ): Promise<LoginStep1Result>
   requestMFACode(username: string, method: string): Promise<MFAChallenge>
   submitMFACode(challenge: MFAChallenge, code: string): Promise<string>
+  probeMFAMethods(): Promise<MfaMethodProbe[]>
   initiateWechatMFA(): Promise<WechatMFAContext>
   pollWechatQR(
     uuid: string,
@@ -189,6 +191,14 @@ export function createCasAuth(ctx: YSUContext, cas: CASProtocol): CasAuthApi {
     }
   }
 
+  async function probeMFAMethods(): Promise<MfaMethodProbe[]> {
+    try {
+      return await cas.probeMFAMethods()
+    } catch (e) {
+      throw mapCASError(e)
+    }
+  }
+
   async function initiateWechatMFA(): Promise<WechatMFAContext> {
     try {
       return await cas.initiateWechatMFA()
@@ -243,6 +253,7 @@ export function createCasAuth(ctx: YSUContext, cas: CASProtocol): CasAuthApi {
     loginStep1,
     requestMFACode,
     submitMFACode,
+    probeMFAMethods,
     initiateWechatMFA,
     pollWechatQR,
     completeWechatMFA,

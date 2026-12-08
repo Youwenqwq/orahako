@@ -34,6 +34,14 @@ export interface WechatMFAContext {
   oauthUrl: string
 }
 
+export interface MfaMethodProbe {
+  readonly method: MFAMethod
+  readonly code: string
+  readonly name: string
+  readonly available: boolean
+  readonly error?: string
+}
+
 export interface MFAChallenge {
   readonly method: MFAMethod
   readonly methodCode: string
@@ -361,6 +369,7 @@ export interface CASProtocol {
   ): Promise<Step1Result>
   requestMFACode(username: string, method?: MFAMethod): Promise<MFAChallenge>
   submitMFACode(challenge: MFAChallenge, code: string): Promise<CASCredential>
+  probeMFAMethods(): Promise<MfaMethodProbe[]>
   initiateWechatMFA(): Promise<WechatMFAContext>
   pollWechatQR(
     uuid: string,
@@ -461,6 +470,18 @@ export function createCAS(ctx: YSUContext): CASProtocol {
   const mfaMethodToCode = ctx.config.cas.mfaMethodToCode
   const mfaMethodToAuthCodeType = ctx.config.cas.mfaMethodToAuthCodeType
   const desktopUa = desktopUserAgent(ctx.appVersion)
+
+  // Serializes requests that rewrite the server-side re-auth state so a
+  // background method probe cannot interleave with a user-triggered switch.
+  let mfaLock: Promise<void> = Promise.resolve()
+  function withMfaLock<T>(run: () => Promise<T>): Promise<T> {
+    const result = mfaLock.then(run, run)
+    mfaLock = result.then(
+      () => undefined,
+      () => undefined
+    )
+    return result
+  }
 
   let casJar = ctx.session.createCookieJar()
   let timeoutMs = 30_000
@@ -991,10 +1012,75 @@ export function createCAS(ctx: YSUContext): CASProtocol {
     return parsed
   }
 
-  async function requestMFACode(
-    username: string,
-    method: MFAMethod = "cpdaily"
-  ): Promise<MFAChallenge> {
+  /**
+   * Asks the official re-auth endpoint which configured MFA methods this
+   * account can actually use, mirroring the page's tab switching. For WeChat
+   * it also checks that combinedLogin.do still redirects to the OAuth QR page
+   * instead of returning the "module unavailable" error page.
+   */
+  function probeMFAMethods(): Promise<MfaMethodProbe[]> {
+    return withMfaLock(probeMFAImpl)
+  }
+
+  async function probeMFAImpl(): Promise<MfaMethodProbe[]> {
+    const casUrls = ctx.urls.cas
+    const encodedService = encodeURIComponent(casUrls.defaultLoginService)
+    const referer = `${casUrls.cerBase}/authserver/reAuthCheck/reAuthLoginView.do?isMultifactor=true&service=${encodedService}`
+    const results: MfaMethodProbe[] = []
+
+    for (const [rawMethod, typeCode] of Object.entries(mfaMethodToCode)) {
+      const method = rawMethod as MFAMethod
+      try {
+        const parsed = await switchReauthType(typeCode)
+        const data = isPlainRecord(parsed["data"]) ? parsed["data"] : {}
+        const rawName = data["reAuthTypeName"]
+        const name = typeof rawName === "string" && rawName ? rawName : method
+
+        if (method === "weixin") {
+          const resp = await _fetch({
+            method: "GET",
+            url: wechatCombinedLoginUrl(),
+            headers: {
+              "User-Agent": desktopUa,
+              Referer: referer,
+            },
+            redirect: "manual",
+            timeoutMs,
+          })
+          const location = REDIRECT_STATUSES.has(resp.status)
+            ? (headerSingle(resp.headers, "location") ?? "")
+            : ""
+          const usable = location.includes("open.weixin.qq.com")
+          results.push({
+            method,
+            code: typeCode,
+            name,
+            available: usable,
+            ...(usable ? {} : { error: `combinedLogin.do returned ${resp.status}` }),
+          })
+          continue
+        }
+
+        results.push({ method, code: typeCode, name, available: true })
+      } catch (e) {
+        results.push({
+          method,
+          code: typeCode,
+          name: method,
+          available: false,
+          error: e instanceof Error ? e.message : String(e),
+        })
+      }
+    }
+
+    return results
+  }
+
+  function requestMFACode(username: string, method: MFAMethod = "cpdaily"): Promise<MFAChallenge> {
+    return withMfaLock(() => requestMFAImpl(username, method))
+  }
+
+  async function requestMFAImpl(username: string, method: MFAMethod): Promise<MFAChallenge> {
     const casUrls = ctx.urls.cas
     const typeCode = mfaMethodToCode[method]
     const authCodeType = mfaMethodToAuthCodeType[method]
@@ -1134,7 +1220,17 @@ export function createCAS(ctx: YSUContext): CASProtocol {
     throw new MFAFailedError("MFA submission did not produce a valid session")
   }
 
-  async function initiateWechatMFA(): Promise<WechatMFAContext> {
+  function wechatCombinedLoginUrl(): string {
+    const casUrls = ctx.urls.cas
+    const success = encodeURIComponent(casUrls.defaultLoginService)
+    return `${casUrls.combinedLogin}?type=weixin&reAuth=2&success=${success}&skipTmpReAuth=false`
+  }
+
+  function initiateWechatMFA(): Promise<WechatMFAContext> {
+    return withMfaLock(initiateWechatMFAImpl)
+  }
+
+  async function initiateWechatMFAImpl(): Promise<WechatMFAContext> {
     const casUrls = ctx.urls.cas
     const weixinTypeCode = mfaMethodToCode["weixin"]
     if (!weixinTypeCode) {
@@ -1143,11 +1239,10 @@ export function createCAS(ctx: YSUContext): CASProtocol {
     await switchReauthType(weixinTypeCode)
 
     const referer = `${casUrls.cerBase}/authserver/reAuthCheck/reAuthLoginView.do?isMultifactor=true`
-    const success = encodeURIComponent(casUrls.defaultLoginService)
 
     const resp = await _fetch({
       method: "GET",
-      url: `${casUrls.combinedLogin}?type=weixin&reAuth=2&success=${success}&skipTmpReAuth=false`,
+      url: wechatCombinedLoginUrl(),
       headers: {
         "User-Agent": desktopUa,
         Referer: referer,
@@ -1498,6 +1593,7 @@ export function createCAS(ctx: YSUContext): CASProtocol {
     loginStep1,
     requestMFACode,
     submitMFACode,
+    probeMFAMethods,
     initiateWechatMFA,
     pollWechatQR,
     completeWechatMFA,

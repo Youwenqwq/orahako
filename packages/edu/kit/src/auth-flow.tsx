@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, useEffect, type FormEvent, type ReactNode } from "react"
 import { ArrowLeft, ArrowRight, Eye, EyeOff, RefreshCw, ShieldCheck } from "lucide-react"
 import { toast } from "sonner"
-import type { AuthSlice, MfaMethod, WechatQrPollResult } from "@orahako/academic-sdk"
+import type { AuthSlice, MfaMethod, MfaMethodInfo, WechatQrPollResult } from "@orahako/academic-sdk"
 import { defineDictionary } from "@orahako/sdk"
 import { blurActiveElement, Button, cn, Input, Spinner } from "@orahako/ui-primitives"
 
@@ -519,7 +519,10 @@ function renderMfaMethodLabel(method: MfaMethod, t: AuthFlowTranslator): string 
 }
 
 export interface MfaFlowProps {
-  readonly auth: Pick<AuthSlice, "requestMfaCode" | "submitMfaCode" | "wechatMfa">
+  readonly auth: Pick<
+    AuthSlice,
+    "requestMfaCode" | "submitMfaCode" | "wechatMfa" | "discoverMfaMethods"
+  >
   readonly username: string
   readonly isTablet: boolean
   readonly t: AuthFlowTranslator
@@ -545,14 +548,25 @@ export function MfaFlow({
   const [wechatStatus, setWechatStatus] = useState<WechatPollUiStatus>("idle")
   const [wechatError, setWechatError] = useState("")
   const [qrImageUrl, setQrImageUrl] = useState("")
+  const [discoveredMethods, setDiscoveredMethods] = useState<readonly MfaMethodInfo[] | null>(null)
   const pollGenRef = useRef(0)
   const pollAbortRef = useRef<AbortController | null>(null)
 
-  const availableMfaMethods = useMemo<readonly MfaMethod[]>(
+  const defaultMfaMethods = useMemo<readonly MfaMethod[]>(
     () => (showWechatMfa ? ["weixin", "cpdaily", "sms"] : ["cpdaily", "sms"]),
     [showWechatMfa]
   )
-  const isWechatMethod = mfaMethod === "weixin"
+  const availableMfaMethods = useMemo<readonly MfaMethod[]>(() => {
+    const usable = discoveredMethods?.filter(
+      (item) => item.available && (showWechatMfa || item.method !== "weixin")
+    )
+    if (!usable || usable.length === 0) return defaultMfaMethods
+    return usable.map((item) => item.method)
+  }, [defaultMfaMethods, discoveredMethods, showWechatMfa])
+  const activeMfaMethod = availableMfaMethods.includes(mfaMethod)
+    ? mfaMethod
+    : (availableMfaMethods[0] ?? mfaMethod)
+  const isWechatMethod = activeMfaMethod === "weixin"
 
   function stopWechatPolling(): void {
     pollGenRef.current += 1
@@ -565,8 +579,22 @@ export function MfaFlow({
   }, [])
 
   useEffect(() => {
-    if (mfaMethod !== "weixin") stopWechatPolling()
-  }, [mfaMethod])
+    if (activeMfaMethod !== "weixin") stopWechatPolling()
+  }, [activeMfaMethod])
+
+  useEffect(() => {
+    const discover = auth.discoverMfaMethods
+    if (!discover) return
+    let cancelled = false
+    discover()
+      .then((items) => {
+        if (!cancelled && items.length > 0) setDiscoveredMethods(items)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [auth.discoverMfaMethods])
 
   function handleBack() {
     stopWechatPolling()
@@ -586,7 +614,7 @@ export function MfaFlow({
 
   async function handleRequestMfaCode(): Promise<string> {
     if (!auth.requestMfaCode) throw new Error(t("login.errorMfaRequestFailed"))
-    const challenge = await auth.requestMfaCode({ username, method: mfaMethod })
+    const challenge = await auth.requestMfaCode({ username, method: activeMfaMethod })
     setMfaHint(challenge.mobileHint)
     setMfaMethodCode(challenge.methodCode)
     return challenge.mobileHint || t("login.mfaSentCpdailyApp")
@@ -598,7 +626,7 @@ export function MfaFlow({
     }
     const credential = await auth.submitMfaCode({
       challenge: {
-        method: mfaMethod,
+        method: activeMfaMethod,
         methodCode: mfaMethodCode,
         mobileHint: mfaHint,
         username,
@@ -717,6 +745,12 @@ export function MfaFlow({
         >
           {availableMfaMethods.map((methodItem) => {
             const active = mfaMethod === methodItem
+            const translated = renderMfaMethodLabel(methodItem, t)
+            const label =
+              translated === methodItem
+                ? (discoveredMethods?.find((item) => item.method === methodItem)?.name ??
+                  methodItem)
+                : translated
             return (
               <button
                 key={methodItem}
@@ -731,7 +765,7 @@ export function MfaFlow({
                     : "bg-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground"
                 )}
               >
-                {renderMfaMethodLabel(methodItem, t)}
+                {label}
               </button>
             )
           })}
@@ -797,7 +831,7 @@ export function MfaFlow({
         </div>
       ) : (
         <VerificationCodeForm
-          key={mfaMethod}
+          key={activeMfaMethod}
           t={t}
           onRequest={handleRequestMfaCode}
           onSubmit={handleMfaSubmit}

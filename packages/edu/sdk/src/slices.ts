@@ -58,6 +58,7 @@ import type {
   MakeupExamCourseQueryOptions,
   MakeupExamSignupInput,
   MfaChallenge,
+  MfaMethodInfo,
   MfaRequestInput,
   MfaSubmitInput,
   PageQueryOptions,
@@ -89,6 +90,8 @@ export interface AuthSlice {
   requestMfaCode?(input: MfaRequestInput): Promise<MfaChallenge>
   submitMfaCode?(input: MfaSubmitInput): Promise<string>
   readonly wechatMfa?: WechatMfaProvider
+  /** Probes the school's official re-auth endpoint for usable MFA methods. */
+  discoverMfaMethods?(): Promise<readonly MfaMethodInfo[]>
   readonly diagnostics?: ProviderDiagnostics
 }
 

@@ -394,6 +394,7 @@ export function createYsuSchoolProvider(source: YSUContextSource): YsuSchoolProv
           },
         }
       : undefined,
+    discoverMfaMethods: hasMfa ? () => runtime.auth.probeMFAMethods() : undefined,
     diagnostics: runtime.diagnostics,
   }
 

@@ -22,6 +22,13 @@ export interface LoginStep1Result {
 
 export type MfaMethod = string
 
+export interface MfaMethodInfo {
+  method: MfaMethod
+  name: string
+  available: boolean
+  error?: string
+}
+
 export interface MfaRequiredDetails {
   username?: string
   methods?: string[]

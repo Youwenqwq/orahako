@@ -140,4 +140,68 @@ describe("CAS auth wrapper", () => {
     })
     expect(fetchWithJar).toHaveBeenCalledTimes(1)
   })
+
+  it("probes usable MFA methods through the official re-auth endpoint", async () => {
+    const fetchWithJar = vi.fn(async (_jar, req) => {
+      if (req.url.includes("/authserver/reAuthCheck/changeReAuthType.do")) {
+        const body = String(req.body)
+        if (body.includes("reAuthType=3")) {
+          return textResponse(
+            req.url,
+            JSON.stringify({ code: 1, data: { reAuthTypeName: "短信验证" } })
+          )
+        }
+        if (body.includes("reAuthType=8")) {
+          return textResponse(
+            req.url,
+            JSON.stringify({ code: 1, data: { reAuthTypeName: "微信扫码" } })
+          )
+        }
+        return textResponse(req.url, JSON.stringify({ code: 0, message: "今日校园未开通" }))
+      }
+      if (req.url.includes("/authserver/combinedLogin.do")) {
+        return textResponse(req.url, "", 302, {
+          location: "https://open.weixin.qq.com/connect/qrconnect?appid=wx1&state=st-1",
+        })
+      }
+      throw new Error(`Unexpected request: ${req.url}`)
+    })
+    const { ctx } = createTestContext({ fetchWithJar })
+    const auth = createCasAuth(ctx, createCAS(ctx))
+
+    await expect(auth.probeMFAMethods()).resolves.toEqual([
+      { method: "sms", code: "3", name: "短信验证", available: true },
+      {
+        method: "cpdaily",
+        code: "5",
+        name: "cpdaily",
+        available: false,
+        error: "今日校园未开通",
+      },
+      { method: "weixin", code: "8", name: "微信扫码", available: true },
+    ])
+  })
+
+  it("marks WeChat unavailable when combinedLogin does not redirect to the QR page", async () => {
+    const fetchWithJar = vi.fn(async (_jar, req) => {
+      if (req.url.includes("/authserver/reAuthCheck/changeReAuthType.do")) {
+        return textResponse(
+          req.url,
+          JSON.stringify({ code: 1, data: { reAuthTypeName: "微信扫码" } })
+        )
+      }
+      if (req.url.includes("/authserver/combinedLogin.do")) {
+        return textResponse(req.url, "<html>微信模块不可用，请联系管理员！</html>")
+      }
+      return textResponse(req.url, JSON.stringify({ code: 0, message: "not enabled" }))
+    })
+    const { ctx } = createTestContext({ fetchWithJar })
+    const auth = createCasAuth(ctx, createCAS(ctx))
+
+    const results = await auth.probeMFAMethods()
+    expect(results.find((item) => item.method === "weixin")).toMatchObject({
+      available: false,
+      error: "combinedLogin.do returned 200",
+    })
+  })
 })
