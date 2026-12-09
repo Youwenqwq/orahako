@@ -15,7 +15,7 @@
   - 常规表面与文字使用语义 Token（`bg-background`、`bg-card`、`bg-muted`、`text-foreground`、`text-muted-foreground`、`border-border`），避免写死 `bg-white` / `bg-black` / `text-gray-*`（图片或暗色遮罩上为保对比度的文字除外）。
 - **复杂画布上的浮层**：悬浮在地图、图片等复杂背景之上的控件，优先用柔和磨砂面 + 极弱阴影（如 `bg-card/85 backdrop-blur-md shadow-sm`），避免生硬的实色白描边。
 - **分组与分割线**：设置项、信息列表、评论区优先用 `GroupedList`（仿 iOS 图标后缩进断线），避免手写通栏实线分割。
-- **克制与光学对齐**：去掉无信息增量的装饰文案、重复标题与多余图标；视觉重心与数学对齐冲突时优先光学对齐。
+- **面向用户而非开发者**：界面是给用户使用的，不是给开发者写文档的。一切文案与信息展示从用户体验出发——用自然、简明的人话，去掉无信息增量的装饰文案、重复标题与多余图标，不向普通用户暴露内部协议、接口名、工程术语或原始调试数据（排障信息统一收口到 `debug.panels` 槽位）；所有可见文案与占位符均走词典 `t()`。视觉重心与数学对齐冲突时优先光学对齐。
 - **主题色与动态取色语义分工**（彩色主题与动态取色下 `--foreground` 与 `--primary` 会明显分化，需按视觉角色区分，优先复用 `@orahako/ui-primitives`）：
   1. **主操作 / 强激活 / 唯一焦点 → `bg-primary text-primary-foreground`**：主按钮、开关开启、进度条、选中筛选标签等（不用 `bg-foreground text-background` 替代）。
   2. **轻激活 / 带底盒图标容器 → `bg-primary/10 text-primary/85 dark:bg-primary/14 dark:text-primary/90`**（选中胶囊用 `bg-primary/12 text-primary dark:bg-primary/18`）：底栏选中态、`GroupedListIcon`、`EmptyMedia(icon)`、二级选中标签等（不用 `bg-muted text-foreground`）。
@@ -26,6 +26,7 @@
 
 ## 2. Shell 几何、渐隐蒙版与安全区
 
+- **复用壳层内容边距**：常规业务页由宿主 Shell 统一接管内容最大宽度与外边距，页面根容器直接编排内容间距即可，避免再套一层限宽与内边距造成双重缩进。
 - **融入壳层蒙版**：宿主移动端顶栏与底栏自带渐隐毛玻璃蒙版（`data-shell-header-scrim` / `data-shell-bottom-scrim`，`z-40`）。滚动内容与全出血画布（如选座地图 `fixed inset-0 z-10`）应自然滑入蒙版下方，避免再包外框把画布切死。
 - **安全区与底栏避让（技术底线）**：全屏查看器、悬浮底部条与固定定位控件需依赖宿主 CSS 变量，避免与 Android 状态栏或底部导航栏重叠：
   - `--safe-area-inset-top`（回退 `env(safe-area-inset-top, 0px)`）
@@ -39,7 +40,7 @@
 
 - **页面级刷新与操作收口**：
   - **页面级刷新**：统一通过 `ui.registerPage({ pullRefresh })` 声明，由宿主 Shell 按端形态自动呈现（移动端默认下拉刷新手势，桌面端自动在顶栏显示统一刷新按钮；存在手势冲突的页面如拖拽画布/地图可设 `gesture: false`，关闭下拉手势并改为双端顶栏显示统一刷新按钮）。避免在 `shell.header.actions` 或正文手写重复的页面级刷新按钮。
-  - **其他页面级主操作**：筛选、切换学期、业务扫描/同步等页面级主操作优先注册到顶栏操作槽 `shell.header.actions`（右上角），避免在正文另起杂乱按钮栏或把操作挤到屏幕边缘。
+  - **其他页面级主操作**：筛选、切换学期、新建、业务扫描/同步等页面级主操作优先注册到顶栏操作槽 `shell.header.actions`（右上角，保持轻量克制），避免在正文顶部堆叠多层操作栏与筛选条；声明了 `pullRefresh` 的列表页优先配合 `ValidatingList` 提供一致的刷新态反馈。
 - **多 Tab 与视图切换**：页内多 Tab 优先用 `Tabs` + `SwipeableTabsPanels`（移动端自带左右滑动切 Tab）；独立多视图插件注册 `scope: "plugin"` 导航项，移动端由底栏呈现、桌面端内联于宿主 Shell 顶栏同行呈现，无需手写重复的桌面端跳转入口。
 - **返回栈完整性**：抽屉、全屏查看器、子页面接入 `BackLayer` / `useBackHandler`；进详情页保留来源上下文，返回回到触发页（如从插件市场进详情，返回回到插件市场而非“已安装”）；桌面端同步由宿主 Shell 顶栏展示返回按钮。
 - **桌面端信息密度与分栏**：
@@ -61,7 +62,7 @@
 | 设置页分区与数值项 | `SettingsSection` / `SettingNumberInput` | 散落裸控件或风格不一的设置项 |
 | 加载 / 空态 / 错误提示 | `EmptyState` / `LoadingCards` / `ValidatingList` / `useErrorToast` | 自造五花八门的骨架屏或裸文字 |
 
-**细节一致性**：同行按钮与标签保持统一高度与圆角；含 `ring` 选中态的控件父容器留出内边距防止被 `overflow-hidden` 裁切；模式切换（如地图/列表）时顶部控制区保持高度稳定并带过渡动画。
+**细节一致性**：同行按钮与标签保持统一高度与圆角（文件选择等触发器同样沿用 `Button` 形态，数值类输入补充合适的 `inputMode`）；详情弹层的多项属性优先收拢到 `GroupedList` 而非零散色块；含 `ring` 选中态的控件父容器留出内边距防止被 `overflow-hidden` 裁切；模式切换（如地图/列表）时顶部控制区保持高度稳定并带过渡动画。
 
 ---
 
