@@ -164,6 +164,37 @@ describe("external-loader", () => {
     hostRegistry.dispose()
   })
 
+  it("assigns audio, video, and image MIME types to packaged asset Blob URLs", async () => {
+    const { api, blobs } = createFakeBlobUrls()
+    const pkg = parsePluginPackage(
+      encodeZip({
+        "manifest.json": JSON.stringify(validManifest()),
+        "dist/index.js": "export default { apply() {} }\n",
+        "assets/splash.mp4": new Uint8Array([0, 0, 0, 24]),
+        "assets/clip.webm": new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]),
+        "assets/chime.mp3": new Uint8Array([0x49, 0x44, 0x33]),
+        "assets/bell.wav": new Uint8Array([0x52, 0x49, 0x46, 0x46]),
+        "assets/cover.avif": new Uint8Array([0, 0, 0, 16]),
+        "assets/raw.bin": new Uint8Array([1, 2, 3]),
+      })
+    )
+
+    const loaded = await loadExternalPlugin(pkg, {
+      hostModules: {},
+      blobUrls: api,
+      importModule: async () => ({ default: { apply: () => {} } }),
+    })
+
+    expect(blobs.get(loaded.assets.get("assets/splash.mp4")!)?.type).toBe("video/mp4")
+    expect(blobs.get(loaded.assets.get("assets/clip.webm")!)?.type).toBe("video/webm")
+    expect(blobs.get(loaded.assets.get("assets/chime.mp3")!)?.type).toBe("audio/mpeg")
+    expect(blobs.get(loaded.assets.get("assets/bell.wav")!)?.type).toBe("audio/wav")
+    expect(blobs.get(loaded.assets.get("assets/cover.avif")!)?.type).toBe("image/avif")
+    expect(blobs.get(loaded.assets.get("assets/raw.bin")!)?.type).toBe("application/octet-stream")
+
+    loaded.dispose()
+  })
+
   it("rejects dynamic imports without a static string literal specifier", async () => {
     const expressions = [
       `import(target)`,

@@ -266,6 +266,34 @@ top-bar activity strip via `ctx.http.activity`. Request and response middleware 
 serially around transport, with the effective request supplied to response handlers.
 Return a replacement value, or `undefined` to preserve the current value.
 
+For multi-hop redirect flows that need an in-memory cookie jar, use
+`SimpleCookieJar` and `fetchWithCookieJar(ctx.http, jar, request)` from
+`@orahako/sdk` (or `ctx.session.createCookieJar()` / `ctx.session.fetchWithJar()`
+when `session` is injected) instead of hand-rolling manual `redirect: "manual"`
+loops.
+
+Campus plugins that authenticate against third-party school services via CAS should
+use the active provider's `cas` slice (`provider.slices.cas?.acquireServiceTicket(serviceUrl)`)
+rather than reading or parsing raw CAS TGC cookies out of
+`ctx.session.getSnapshot().credential`. Combine it with `handoffCasServiceTicket`
+or `fetchWithCasRedirectGuard` from `@orahako/academic-sdk` (bundled by
+`orahako pack`) to enforce origin/path allowlists while following ticket handoff
+redirects into a target `CookieJar`:
+
+```ts
+import { handoffCasServiceTicket } from "@orahako/academic-sdk"
+
+const provider = ctx.provider.getActive()
+const cas = provider.slices.cas
+if (cas) {
+  const jar = ctx.session.createCookieJar()
+  await handoffCasServiceTicket(cas, ctx.session, jar, {
+    serviceUrl: "https://service.example.edu.cn/app/",
+    allowlist: { origins: ["https://service.example.edu.cn"] },
+  })
+}
+```
+
 Use `ctx.native.capabilities` to discover (`list`, `has`), acquire and invoke
 versioned capabilities. `acquire` returns a release function. Handle missing Web
 capabilities and device permission failures; a ZIP cannot add Android code,
