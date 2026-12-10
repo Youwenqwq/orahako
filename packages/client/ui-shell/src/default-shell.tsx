@@ -900,36 +900,38 @@ export const DefaultShell: SlotComponent<DefaultShellProps> = (props) => {
             ))}
 
             {chrome.accountItems.length > 0 && (
-              <SidebarGroup className="mt-auto">
-                <SidebarSeparator />
-                <SidebarGroupContent>
-                  <SidebarMenu className="gap-1.5">
-                    {chrome.accountItems.map((item) => {
-                      const Icon = item.icon
-                      return (
-                        <SidebarMenuItem key={item.id}>
-                          <SidebarMenuButton
-                            asChild
-                            isActive={item.isActive}
-                            tooltip={item.title}
-                            className="py-3 transition-[transform,colors,opacity] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:translate-x-1 active:scale-[0.98] data-[active=true]:shadow-sm [&_svg]:transition-transform [&_svg]:duration-200 hover:[&_svg]:scale-110 data-[active=true]:[&_svg]:scale-110"
-                          >
-                            <a
-                              href={item.href}
-                              onClick={(event) => {
-                                handleSpaClick(event, item.onNavigate)
-                              }}
+              <>
+                <SidebarSeparator className="mt-auto" />
+                <SidebarGroup>
+                  <SidebarGroupContent>
+                    <SidebarMenu className="gap-1.5">
+                      {chrome.accountItems.map((item) => {
+                        const Icon = item.icon
+                        return (
+                          <SidebarMenuItem key={item.id}>
+                            <SidebarMenuButton
+                              asChild
+                              isActive={item.isActive}
+                              tooltip={item.title}
+                              className="py-3 transition-[transform,colors,opacity] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:translate-x-1 active:scale-[0.98] data-[active=true]:shadow-sm [&_svg]:transition-transform [&_svg]:duration-200 hover:[&_svg]:scale-110 data-[active=true]:[&_svg]:scale-110"
                             >
-                              <Icon />
-                              <span>{item.title}</span>
-                            </a>
-                          </SidebarMenuButton>
-                        </SidebarMenuItem>
-                      )
-                    })}
-                  </SidebarMenu>
-                </SidebarGroupContent>
-              </SidebarGroup>
+                              <a
+                                href={item.href}
+                                onClick={(event) => {
+                                  handleSpaClick(event, item.onNavigate)
+                                }}
+                              >
+                                <Icon />
+                                <span>{item.title}</span>
+                              </a>
+                            </SidebarMenuButton>
+                          </SidebarMenuItem>
+                        )
+                      })}
+                    </SidebarMenu>
+                  </SidebarGroupContent>
+                </SidebarGroup>
+              </>
             )}
           </SidebarContent>
 
