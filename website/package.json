@@ -9,17 +9,12 @@
     "preview": "astro preview"
   },
   "dependencies": {
-    "@astrojs/react": "^7.1.9",
     "@tailwindcss/vite": "^4.3.5",
     "astro": "^7.4.14",
     "edgeone": "^1.7.8",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
     "tailwindcss": "^4.3.5"
   },
   "devDependencies": {
-    "@types/react": "^19.3.3",
-    "@types/react-dom": "^19.3.0",
     "typescript": "^6.0.3"
   }
 }

@@ -8,11 +8,11 @@
 
 ## 环境变量
 
-| 变量名            | 必填 | 说明                                                                                                                                 |
-| ----------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `ALLOWED_HOSTS`   | 必填 | 允许转发的目标域名白名单，逗号分隔。支持精确域名、后缀通配（如 `*.example.edu.cn`）；**仅当同时配置了 `PROXY_TOKEN` 时**允许填写 `*` |
-| `PROXY_TOKEN`     | 推荐 | 代理密钥，多个密钥用英文逗号 `,` 分隔。不配置时不校验密钥且不允许 `ALLOWED_HOSTS=*`（**强烈建议配置**，防止滥用）                    |
-| `ALLOWED_ORIGINS` | 可选 | 额外允许跨域调用的站点 Origin（逗号分隔）。默认已包含 `https://orahako.welain.com`                                                   |
+| 变量名            | 必填  | 说明                                                                                                                                                                                                     |
+| ----------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ALLOWED_HOSTS`   | 必填* | 允许转发的目标域名白名单，逗号分隔。支持精确域名、后缀通配（如 `*.example.com`）；**仅当同时配置了 `PROXY_TOKEN` 时**允许填写 `*`。也可直接写在脚本顶部的 `DEFAULT_ALLOWED_HOSTS` 数组中（两者自动合并） |
+| `PROXY_TOKEN`     | 推荐  | 代理密钥，多个密钥用英文逗号 `,` 分隔。不配置时不校验密钥且不允许 `ALLOWED_HOSTS=*`（**强烈建议配置**，防止滥用）                                                                                        |
+| `ALLOWED_ORIGINS` | 可选  | 额外允许跨域调用的站点 Origin（逗号分隔）。默认已包含 `https://orahako.welain.com`                                                                                                                       |
 
 > [!NOTE]
 > 代理内置私网与回环地址拦截（`localhost`、`127.0.0.0/8`、`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、`169.254.0.0/16`、IPv6 本地地址等），即使配置 `ALLOWED_HOSTS=*` 也不会放行内网目标。
@@ -25,7 +25,7 @@
 2. 命名并部署后点击 **Edit code**，粘贴以下完整脚本并点击 **Deploy**。
 3. 进入 Worker 的 **Settings → Variables and Secrets**，配置环境变量：
    - Secret `PROXY_TOKEN`：填一个自定义随机密钥；
-   - Variable `ALLOWED_HOSTS`：填允许访问的域名（如 `*.example.edu.cn`），个人私有节点配好密钥后也可直接填 `*`。
+   - Variable `ALLOWED_HOSTS`：填允许访问的域名（如 `*.example.com`），个人私有节点配好密钥后也可直接填 `*`；如果域名较多，也可以直接写在脚本顶部的 `DEFAULT_ALLOWED_HOSTS` 数组里。
 4. 将 Worker 地址（如 `https://orahako-proxy.<你的子域>.workers.dev`）和密钥填入酸橙盒的「边缘代理」配置页，点击测试连接即可。
 
 > [!TIP]
@@ -33,6 +33,12 @@
 
 ```js
 const DEFAULT_ALLOWED_ORIGINS = new Set(["https://orahako.welain.com", "http://localhost:3000"])
+
+// 可选：直接在脚本内预置目标域名白名单（与环境变量 ALLOWED_HOSTS 自动合并去重）
+// 支持精确域名、后缀通配（如 "*.example.com"）或 "*"（需同时配置 PROXY_TOKEN）
+const DEFAULT_ALLOWED_HOSTS = [
+  // "*.example.com",
+]
 
 const SKIP_REQUEST_HEADERS = new Set([
   "host",
@@ -265,7 +271,13 @@ export default {
       return jsonResponse(400, { error: "only http/https targets are allowed" }, origin)
     }
 
-    const allowedHosts = parseCsvEnv(env, "ALLOWED_HOSTS").map((h) => h.toLowerCase())
+    const allowedHosts = [
+      ...new Set(
+        [...DEFAULT_ALLOWED_HOSTS, ...parseCsvEnv(env, "ALLOWED_HOSTS")]
+          .map((h) => h.trim().toLowerCase())
+          .filter(Boolean)
+      ),
+    ]
     const hostCheck = evaluateTargetHost(target.hostname, allowedHosts, tokens.length > 0)
     if (!hostCheck.allowed) {
       return jsonResponse(hostCheck.status, { error: hostCheck.message }, origin)

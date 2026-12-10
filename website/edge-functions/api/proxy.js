@@ -27,8 +27,8 @@
  *     其余上游头部原样透传（编码/长度/hop-by-hop 除外）
  *
  * 环境变量：
- * - ALLOWED_HOSTS（必填）：逗号分隔的目标域名白名单，支持精确域名与 `*.example.com`
- *   后缀通配；配了 PROXY_TOKEN 时也支持 `*` 放行全部公网域名。
+ * - ALLOWED_HOSTS（可选，与脚本内 DEFAULT_ALLOWED_HOSTS 合并）：逗号分隔的目标域名白名单，
+ *   支持精确域名与 `*.example.com` 后缀通配；配了 PROXY_TOKEN 时也支持 `*` 放行全部公网域名。
  * - PROXY_TOKEN（强烈建议）：逗号分隔的代理密钥；未配置时不校验密钥且不允许 `*`。
  * - ALLOWED_ORIGINS（可选）：逗号分隔的额外浏览器跨域 Origin。
  *
@@ -41,6 +41,12 @@
 
 // 默认允许发起浏览器跨域调用的 Origin（同源请求无 Origin 头，不受限）。
 const DEFAULT_ALLOWED_ORIGINS = new Set(["https://orahako.welain.com", "http://localhost:3000"])
+
+// 可选：直接在脚本内预置目标域名白名单（与环境变量 ALLOWED_HOSTS 自动合并去重）
+// 支持精确域名、后缀通配（如 "*.example.com"）或 "*"（需同时配置 PROXY_TOKEN）
+const DEFAULT_ALLOWED_HOSTS = [
+  // "*.example.com",
+]
 
 // 不从客户端透传的请求头（hop-by-hop、代理链头、由代理重新生成、或专用映射头）
 const SKIP_REQUEST_HEADERS = new Set([
@@ -114,7 +120,10 @@ function parseAllowedOrigins(env) {
 }
 
 function parseAllowedHosts(env) {
-  return parseCsvEnv(env, "ALLOWED_HOSTS").map((h) => h.toLowerCase())
+  const merged = [...DEFAULT_ALLOWED_HOSTS, ...parseCsvEnv(env, "ALLOWED_HOSTS")]
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean)
+  return [...new Set(merged)]
 }
 
 function isPrivateIpv4(host) {
