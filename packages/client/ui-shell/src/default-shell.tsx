@@ -8,6 +8,7 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
   type Ref,
+  type RefObject,
 } from "react"
 import { ArrowLeft, GraduationCap, Moon, RefreshCw, Settings, Sun } from "lucide-react"
 import {
@@ -35,19 +36,20 @@ import {
   type CSSCustomProperties,
   type RegisterBackLayer,
 } from "@orahako/ui-primitives"
-import type {
-  AppearanceColorMode,
-  AppearanceSnapshot,
-  DerivedComponentProps,
-  HapticEffect,
-  ObservableSource,
-  PluginLocale,
-  PluginHostPreferenceSnapshot,
-  PluginPageContribution,
-  PluginUIServiceSnapshot,
-  RouteLocation,
-  ShellOwnerProps,
-  SlotComponent,
+import {
+  STANDARD_SHELL_SLOTS,
+  type AppearanceColorMode,
+  type AppearanceSnapshot,
+  type DerivedComponentProps,
+  type HapticEffect,
+  type ObservableSource,
+  type PluginLocale,
+  type PluginHostPreferenceSnapshot,
+  type PluginPageContribution,
+  type PluginUIServiceSnapshot,
+  type RouteLocation,
+  type ShellOwnerProps,
+  type SlotComponent,
 } from "@orahako/sdk"
 import "./slots-declare"
 import type { ShellDictionary } from "./dictionary"
@@ -65,15 +67,7 @@ import {
   type CardStyle,
 } from "./store"
 
-export const defaultShellChildren = {
-  "shell.gate": { kind: "chain" },
-  "shell.banner": { kind: "list" },
-  "shell.activity": { kind: "list" },
-  "shell.header.actions": { kind: "list" },
-  "shell.header.below": { kind: "list" },
-  "shell.sidebar.footer": { kind: "list" },
-  "shell.overlay": { kind: "list" },
-} as const
+export const defaultShellChildren = STANDARD_SHELL_SLOTS
 
 export interface ResolvedShellChrome {
   readonly activePage: PluginPageContribution | undefined
@@ -399,50 +393,76 @@ function ProgressiveScrim({
   )
 }
 
-function MobileBottomNav({
-  tabs,
-  hasBackground,
-  ariaLabel,
-}: {
-  readonly tabs: readonly ShellMobileTab[]
-  readonly hasBackground: boolean
-  readonly ariaLabel: string
-}) {
-  const navRef = useRef<HTMLElement>(null)
-
+function useBottomChromeInsets(
+  navRef: RefObject<HTMLElement | null>,
+  dockRef: RefObject<HTMLDivElement | null>,
+  hasNav: boolean,
+  hasDock: boolean
+): void {
   useLayoutEffect(() => {
     if (typeof document === "undefined" || !document.documentElement?.style) return
     const root = document.documentElement
     return () => {
       root.style.removeProperty("--mobile-bottom-nav-height")
+      root.style.removeProperty("--shell-dock-height")
+      root.style.removeProperty("--shell-bottom-inset")
     }
   }, [])
 
   useLayoutEffect(() => {
     if (typeof document === "undefined" || !document.documentElement?.style) return
     const root = document.documentElement
-    if (tabs.length === 0) {
-      root.style.removeProperty("--mobile-bottom-nav-height")
-      return
-    }
-    const nav = navRef.current
-    if (!nav) return
-    const updateHeight = () => {
-      const height = nav.getBoundingClientRect?.().height ?? 0
-      if (height > 0) {
-        root.style.setProperty("--mobile-bottom-nav-height", `${height}px`)
+    const nav = hasNav ? navRef.current : null
+    const dock = hasDock ? dockRef.current : null
+
+    const sync = () => {
+      const navHeight = nav?.getBoundingClientRect?.().height ?? 0
+      const dockHeight = dock?.getBoundingClientRect?.().height ?? 0
+      const totalHeight = navHeight + dockHeight
+
+      if (navHeight > 0) {
+        root.style.setProperty("--mobile-bottom-nav-height", `${navHeight}px`)
+      } else {
+        root.style.removeProperty("--mobile-bottom-nav-height")
+      }
+
+      if (dockHeight > 0) {
+        root.style.setProperty("--shell-dock-height", `${dockHeight}px`)
+      } else {
+        root.style.removeProperty("--shell-dock-height")
+      }
+
+      if (totalHeight > 0) {
+        root.style.setProperty("--shell-bottom-inset", `${totalHeight}px`)
+      } else {
+        root.style.removeProperty("--shell-bottom-inset")
       }
     }
-    updateHeight()
+
+    sync()
+
     if (typeof ResizeObserver === "function") {
-      const observer = new ResizeObserver(updateHeight)
-      observer.observe(nav, { box: "border-box" })
+      const observer = new ResizeObserver(sync)
+      if (nav) observer.observe(nav, { box: "border-box" })
+      if (dock) observer.observe(dock, { box: "border-box" })
       return () => {
         observer.disconnect()
       }
     }
-  }, [tabs.length])
+  }, [navRef, dockRef, hasNav, hasDock])
+}
 
+function MobileBottomNav({
+  navRef,
+  tabs,
+  hasBackground,
+  ariaLabel,
+}: {
+  readonly navRef: RefObject<HTMLElement | null>
+  readonly tabs: readonly ShellMobileTab[]
+  readonly hasBackground: boolean
+  readonly ariaLabel: string
+}) {
   if (tabs.length === 0) return null
 
   return (
@@ -601,6 +621,8 @@ export const DefaultShell: SlotComponent<DefaultShellProps> = (props) => {
   const headerRef = useRef<HTMLElement>(null)
   const headerScrimRef = useRef<HTMLDivElement>(null)
   const titleRef = useRef<HTMLHeadingElement>(null)
+  const navRef = useRef<HTMLElement>(null)
+  const dockRef = useRef<HTMLDivElement>(null)
   const [titleDissolve, setTitleDissolve] = useState<{
     readonly current: string
     readonly previous: string | null
@@ -807,7 +829,12 @@ export const DefaultShell: SlotComponent<DefaultShellProps> = (props) => {
   const headerActionsNode = renderSlot("shell.header.actions")
   const headerBelowNode = renderSlot("shell.header.below")
   const sidebarFooterNode = renderSlot("shell.sidebar.footer")
+  const dockNode = renderSlot("shell.dock")
   const overlayNode = renderSlot("shell.overlay")
+
+  const showMobileNav = !chrome.fullscreen && chrome.mobileTabs.length > 0
+  const showDock = !chrome.fullscreen && dockNode !== null
+  useBottomChromeInsets(navRef, dockRef, showMobileNav, showDock)
 
   const sidebarStyle = useMemo<CSSCustomProperties>(
     () => ({
@@ -914,14 +941,14 @@ export const DefaultShell: SlotComponent<DefaultShellProps> = (props) => {
         ref={mainRef}
         data-shell-main=""
         className={cn(
-          "flex min-w-0 flex-1 flex-col overflow-clip md:pt-[var(--safe-area-inset-top,env(safe-area-inset-top))] md:pb-[var(--safe-area-inset-bottom,env(safe-area-inset-bottom))]",
+          "flex min-w-0 flex-1 flex-col overflow-clip md:pt-[var(--safe-area-inset-top,env(safe-area-inset-top))] md:pb-[var(--shell-bottom-inset,var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))]",
           hideChromeShell
             ? "h-dvh min-h-0 overflow-hidden pt-[var(--safe-area-inset-top,env(safe-area-inset-top,0px))] pb-[var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))] md:h-auto"
             : chrome.fullscreen
               ? "h-dvh min-h-0 overflow-hidden pt-[calc(3rem+var(--safe-area-inset-top,env(safe-area-inset-top,0px)))] pb-[var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))] md:h-auto"
               : useLargeMobileTitle
-                ? "pt-[calc(3.75rem+var(--safe-area-inset-top,env(safe-area-inset-top,0px)))] pb-[var(--mobile-bottom-nav-height,calc(4rem+var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))))]"
-                : "pt-[calc(3rem+var(--safe-area-inset-top,env(safe-area-inset-top,0px)))] pb-[var(--mobile-bottom-nav-height,calc(4rem+var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))))]"
+                ? "pt-[calc(3.75rem+var(--safe-area-inset-top,env(safe-area-inset-top,0px)))] pb-[var(--shell-bottom-inset,var(--mobile-bottom-nav-height,calc(4rem+var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))))]"
+                : "pt-[calc(3rem+var(--safe-area-inset-top,env(safe-area-inset-top,0px)))] pb-[var(--shell-bottom-inset,var(--mobile-bottom-nav-height,calc(4rem+var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))))]"
         )}
       >
         <div
@@ -1114,8 +1141,24 @@ export const DefaultShell: SlotComponent<DefaultShellProps> = (props) => {
         </div>
       </main>
 
-      {!chrome.fullscreen && (
+      {showDock && (
+        <div
+          ref={dockRef}
+          data-shell-dock=""
+          className={cn(
+            "pointer-events-none fixed inset-x-0 z-40 flex flex-col md:bottom-0 [&>*]:pointer-events-auto",
+            showMobileNav
+              ? "bottom-[var(--mobile-bottom-nav-height,calc(4rem+var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))))]"
+              : "bottom-0"
+          )}
+        >
+          {dockNode}
+        </div>
+      )}
+
+      {showMobileNav && (
         <MobileBottomNav
+          navRef={navRef}
           tabs={chrome.mobileTabs}
           hasBackground={hasBackground}
           ariaLabel={t("shell.primaryNav")}

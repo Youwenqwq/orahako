@@ -177,20 +177,17 @@ primitive selection, and haptics conventions.
 ## Shell replacement and host preferences
 
 A replacement shell registers the same public child slots as the default shell
-(`shell.gate`, `shell.banner`, `shell.activity`, `shell.header.actions`,
-`shell.sidebar.footer`, `shell.overlay`) and renders them through its derived
-`renderSlot` / `renderSlotChain` props. Public shell slots are claimed in the
-plugin scope and are reference-counted, so multiple shells may coexist:
+(`STANDARD_SHELL_SLOTS`: `shell.gate`, `shell.banner`, `shell.activity`,
+`shell.header.actions`, `shell.header.below`, `shell.sidebar.footer`,
+`shell.dock`, `shell.overlay`) and renders them through its derived
+`renderSlot` / `renderSlotChain` props. Public shell slots are pre-declared on
+`SlotMap` and reference-counted in the plugin scope, so multiple shells may
+coexist:
 
 ```ts
-const children = {
-  "shell.gate": { kind: "chain" },
-  "shell.banner": { kind: "list" },
-  "shell.activity": { kind: "list" },
-  "shell.header.actions": { kind: "list" },
-  "shell.sidebar.footer": { kind: "list" },
-  "shell.overlay": { kind: "list" },
-} as const
+import { STANDARD_SHELL_SLOTS, type SlotName } from "@orahako/sdk"
+
+const children = STANDARD_SHELL_SLOTS
 
 apply(ctx) {
   for (const [name, spec] of Object.entries(children)) {
@@ -202,6 +199,13 @@ apply(ctx) {
   )
 }
 ```
+
+Use `shell.dock` for persistent bottom bars (such as a global media player or
+status strip) rendered as ordinary in-flow elements — the host shell positions
+the dock (at the viewport bottom on desktop and above the mobile bottom nav on
+mobile), adjusts sidebar/main insets automatically, and publishes read-only
+`--shell-dock-height` and `--shell-bottom-inset` CSS custom properties on
+`<html>`. Reserve `shell.overlay` for modals, drawers, and floating overlays.
 
 `ShellSpec.declareChildren` and `PageSpec.declareChildren` default to `true`; in that mode the
 contribution owns its children and a duplicate declaration throws. With `false`, the runtime only

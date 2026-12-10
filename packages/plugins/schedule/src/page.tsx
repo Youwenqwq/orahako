@@ -1443,7 +1443,7 @@ export const SchedulePage: SlotComponent<SchedulePageProps> = (props) => {
                   ? undefined
                   : {
                       minHeight:
-                        "calc(100dvh - 3rem - var(--safe-area-inset-top, env(safe-area-inset-top, 0px)) - var(--mobile-bottom-nav-height, calc(4rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)))))",
+                        "calc(100dvh - 3rem - var(--safe-area-inset-top, env(safe-area-inset-top, 0px)) - var(--shell-bottom-inset, var(--mobile-bottom-nav-height, calc(4rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))))))",
                     }
               }
             >

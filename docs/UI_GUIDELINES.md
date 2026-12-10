@@ -31,8 +31,11 @@
 - **安全区与底栏避让（技术底线）**：全屏查看器、悬浮底部条与固定定位控件需依赖宿主 CSS 变量，避免与 Android 状态栏或底部导航栏重叠：
   - `--safe-area-inset-top`（回退 `env(safe-area-inset-top, 0px)`）
   - `--safe-area-inset-bottom`（回退 `env(safe-area-inset-bottom, 0px)`）
-  - `--mobile-bottom-nav-height`（**已包含 `--safe-area-inset-bottom`**，禁止再额外累加安全区；回退值应写为 `calc(4rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)))`，避免主底栏与插件底栏 Tab 数变化时产生一帧跳变）
-  - **页内 `position: fixed` 浮层须脱离页面过渡容器**：宿主页面进场动画会给页面容器施加 `transform`，导致内部 `fixed` 元素相对页面盒定位而漂移；悬浮底条/弹层应注册到 `shell.overlay` 或通过 `createPortal(..., document.body)` 渲染。
+  - `--shell-bottom-inset`（**已包含 `--safe-area-inset-bottom`、移动端底栏与 `shell.dock` 总高度**，由宿主 Shell 独家维护、插件只读；悬浮提示条、FAB、抽屉等底部避让优先读取此变量，移动端可回退至 `var(--mobile-bottom-nav-height, calc(4rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))))`，桌面端可回退至 `var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))`）
+  - `--shell-dock-height`（当前 `shell.dock` 实测高度，仅在有底栏内容渲染时存在；宿主侧边栏自动按此高度避让）
+  - `--mobile-bottom-nav-height`（仅移动端底栏自身高度，**已包含 `--safe-area-inset-bottom`**，禁止再额外累加安全区；回退值应写为 `calc(4rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)))`）
+  - **持久化全局底栏走 `shell.dock`，浮层/弹窗走 `shell.overlay`**：播放器、状态条等持久化底栏应以常规流式元素（禁止自带 `position: fixed`）注册到 `shell.dock`，由宿主在桌面端置底、移动端置于底栏正上方并自动将高度计入 `--shell-bottom-inset` 与侧边栏避让；请勿通过修改宿主私有选择器或向 `<html>` 写入自定义布局属性来强行改写壳层几何。
+  - **页内 `position: fixed` 浮层须脱离页面过渡容器**：宿主页面进场动画会给页面容器施加 `transform`，导致内部 `fixed` 元素相对页面盒定位而漂移；悬浮提示/弹层应注册到 `shell.overlay` 或通过 `createPortal(..., document.body)` 渲染。层级约定：轻量非阻断浮层 `z-30`、底栏/dock/浮动提示 `z-40`、模态弹窗与全屏向导 `z-50`。
 - **双端适配与顶栏稳定**：移动端表单/筛选优先走底部抽屉，桌面端走弹层或行内布局，标题右侧 Badge 合理并入行内；会动态变宽的状态指示应置于弹性留白末端，不放在可点击标题或分段 Tab 前方引起控件水平抖动。
 
 ---
@@ -91,7 +94,7 @@
 ## 7. 交付前自检
 
 1. 常规表面均用语义 Token，无意外“卡片套卡片”；主操作/选中态/带底盒图标容器均按 `primary` 语义分工，无误用 `bg-foreground` 或 `bg-muted text-foreground`。
-2. 全屏层与底部浮层已适配 `--safe-area-inset-*` 与 `--mobile-bottom-nav-height`。
+2. 全屏层与底部浮层已适配 `--safe-area-inset-*` 与 `--shell-bottom-inset`（持久化底栏注册到 `shell.dock`）。
 3. 移动端与桌面端均无溢出、挤压、裁切、控件抖动、异常留白或冗余滚动条。
 4. 下拉用 `ResponsiveSelect`、表单/详情弹层用 `ResponsiveModal`（安全/权限类二元确认可用 `Dialog`）、模式切换高度稳定、`ring` 未被裁切。
 5. 触感克制；自定义手势已防幽灵指针与 WebView 缩放穿透。

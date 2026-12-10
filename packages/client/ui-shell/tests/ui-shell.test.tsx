@@ -1375,4 +1375,150 @@ describe("Non-Academic Community Composition Integration (<OrahakoApp />)", () =
     })
     migratedStore.dispose()
   })
+
+  it("renders shell.dock, publishes combined bottom chrome insets, and hides dock in fullscreen", async () => {
+    const dom = mountShellDom()
+    activeUnmount = dom.unmount
+
+    const originalResizeObserver = globalThis.ResizeObserver
+    const observerCallbacks: Array<() => void> = []
+    globalThis.ResizeObserver = class MockResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        observerCallbacks.push(() => callback([], this as unknown as ResizeObserver))
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver
+
+    try {
+      const dockPlugin = definePlugin({
+        manifest: {
+          id: "demo.dock",
+          name: "Dock Demo",
+          version: "1.0.0",
+          apiVersion: PLUGIN_API_VERSION,
+          kind: "feature",
+          entry: "index.js",
+          inject: ["ui", "slots"],
+        },
+        inject: ["ui", "slots"] as const,
+        apply(ctx) {
+          ctx.ui.registerPage({ id: "home", title: "Home", route: "dock-home" }, () => (
+            <div>DOCK_HOME</div>
+          ))
+          ctx.ui.registerPage(
+            { id: "full", title: "Full", route: "dock-full", fullscreen: true },
+            () => <div>DOCK_FULL</div>
+          )
+          ctx.ui.registerNavigation({
+            id: "home-nav",
+            group: "main",
+            page: "home",
+            title: "Home",
+            icon: () => <span />,
+            primary: true,
+          })
+          ctx.slots.inject("shell.dock", () =>
+            ctx.slots.register({ id: "player-dock", slot: "shell.dock" }, () => (
+              <div data-test-dock-bar="">PLAYER_DOCK</div>
+            ))
+          )
+        },
+      })
+
+      const host = new PluginHost(
+        {
+          appVersion: "1.0.0",
+          appBuild: "test-dock",
+          composition: {
+            version: 1,
+            id: "test.dock",
+            defaults: {
+              shell: `${SHELL_PLUGIN_ID}:default`,
+              landing: "dock-home",
+            },
+            plugins: [
+              { id: "orahako.runtime.storage", protected: true },
+              { id: "orahako.runtime.appearance", protected: true },
+              { id: "orahako.runtime.slots", protected: true },
+              { id: "orahako.runtime.ui", protected: true },
+              { id: "orahako.runtime.i18n", protected: true },
+              { id: "orahako.runtime.router", protected: true },
+              { id: "orahako.runtime.navigation", protected: true },
+              { id: "orahako.runtime.native", protected: true },
+              { id: SHELL_PLUGIN_ID, protected: true },
+              { id: "orahako.theme.default", protected: true },
+              { id: "demo.dock" },
+            ],
+          },
+          plugins: [
+            storageRuntimePlugin,
+            appearanceRuntimePlugin,
+            slotRegistryPlugin,
+            uiRegistryPlugin,
+            i18nRegistryPlugin,
+            routerRuntimePlugin,
+            navigationRuntimePlugin,
+            nativeRuntimePlugin,
+            uiShellPlugin,
+            themeDefaultPlugin,
+            dockPlugin,
+          ],
+        },
+        { platformModules: {} }
+      )
+      await host.bootstrap()
+      const router = host.runtime.context.get("router") as PluginRouter
+
+      await dom.render(<OrahakoApp host={host} />)
+      const dockEl = dom.container.findByAttr("data-shell-dock")
+      const navEl = dom.container.findByAttr("data-shell-bottom-nav")
+      expect(dockEl).toBeTruthy()
+      expect(dockEl?.textContent).toContain("PLAYER_DOCK")
+      expect(navEl).toBeTruthy()
+
+      // Simulate measured border-box heights for both mobile nav (64px) and dock (72px).
+      ;(
+        navEl as unknown as { getBoundingClientRect: () => { height: number } }
+      ).getBoundingClientRect = () => ({ height: 64 })
+      ;(
+        dockEl as unknown as { getBoundingClientRect: () => { height: number } }
+      ).getBoundingClientRect = () => ({ height: 72 })
+      await act(async () => {
+        for (const trigger of observerCallbacks) trigger()
+      })
+
+      const rootStyle = document.documentElement.style
+      expect(rootStyle.getPropertyValue("--mobile-bottom-nav-height")).toBe("64px")
+      expect(rootStyle.getPropertyValue("--shell-dock-height")).toBe("72px")
+      expect(rootStyle.getPropertyValue("--shell-bottom-inset")).toBe("136px")
+
+      // Desktop viewport: mobile nav is hidden (height 0), only dock contributes.
+      ;(
+        navEl as unknown as { getBoundingClientRect: () => { height: number } }
+      ).getBoundingClientRect = () => ({ height: 0 })
+      await act(async () => {
+        for (const trigger of observerCallbacks) trigger()
+      })
+      expect(rootStyle.getPropertyValue("--mobile-bottom-nav-height")).toBe("")
+      expect(rootStyle.getPropertyValue("--shell-dock-height")).toBe("72px")
+      expect(rootStyle.getPropertyValue("--shell-bottom-inset")).toBe("72px")
+
+      // Fullscreen route hides dock and clears all bottom chrome CSS variables.
+      await act(async () => {
+        router.push({ pluginId: "demo.dock", pageId: "full" })
+      })
+      expect(dom.container.findByAttr("data-shell-dock")).toBeUndefined()
+      expect(rootStyle.getPropertyValue("--mobile-bottom-nav-height")).toBe("")
+      expect(rootStyle.getPropertyValue("--shell-dock-height")).toBe("")
+      expect(rootStyle.getPropertyValue("--shell-bottom-inset")).toBe("")
+
+      activeUnmount = undefined
+      await dom.unmount()
+      await host.dispose()
+    } finally {
+      globalThis.ResizeObserver = originalResizeObserver
+    }
+  })
 })

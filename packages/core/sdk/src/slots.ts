@@ -14,12 +14,61 @@ export interface SlotEntry<
 }
 
 /**
+ * Standard public shell slots shared by the default shell and replacement shells.
+ *
+ * Replacement shells should declare and render these slots so feature plugins can
+ * integrate consistently across shells.
+ */
+export const STANDARD_SHELL_SLOTS = {
+  "shell.gate": { kind: "chain" },
+  "shell.banner": { kind: "list" },
+  "shell.activity": { kind: "list" },
+  "shell.header.actions": { kind: "list" },
+  "shell.header.below": { kind: "list" },
+  "shell.sidebar.footer": { kind: "list" },
+  "shell.dock": { kind: "list" },
+  "shell.overlay": { kind: "list" },
+} as const
+
+/**
  * Open slot registry augmented by shell and feature plugins via
  * `declare module "@orahako/sdk" { interface SlotMap { ... } }`.
  */
 export interface SlotMap {
   root: {
     kind: "single"
+    owner: Record<string, never>
+  }
+  "shell.gate": {
+    kind: "chain"
+    owner: Record<string, never>
+  }
+  "shell.banner": {
+    kind: "list"
+    owner: Record<string, never>
+  }
+  "shell.activity": {
+    kind: "list"
+    owner: Record<string, never>
+  }
+  "shell.header.actions": {
+    kind: "list"
+    owner: Record<string, never>
+  }
+  "shell.header.below": {
+    kind: "list"
+    owner: Record<string, never>
+  }
+  "shell.sidebar.footer": {
+    kind: "list"
+    owner: Record<string, never>
+  }
+  "shell.dock": {
+    kind: "list"
+    owner: Record<string, never>
+  }
+  "shell.overlay": {
+    kind: "list"
     owner: Record<string, never>
   }
 }

@@ -127,7 +127,7 @@ export const UpdaterOverlay: SlotComponent<UpdaterOverlayProps> = (props) => {
         <div
           role="status"
           data-pwa-update-banner=""
-          className="fixed inset-x-4 bottom-20 z-40 mx-auto flex max-w-md items-center gap-3 rounded-xl border bg-background/95 p-3 shadow-lg backdrop-blur md:bottom-4"
+          className="fixed inset-x-4 bottom-[calc(var(--shell-bottom-inset,var(--mobile-bottom-nav-height,calc(4rem+var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))))+0.75rem)] z-40 mx-auto flex max-w-md items-center gap-3 rounded-xl border bg-background/95 p-3 shadow-lg backdrop-blur md:bottom-[calc(var(--shell-bottom-inset,var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))+1rem)]"
         >
           <RefreshCw className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 text-sm">{t("pwaReady")}</span>

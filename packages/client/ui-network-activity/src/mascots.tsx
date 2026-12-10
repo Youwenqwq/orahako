@@ -150,7 +150,7 @@ export const ActivityMascots: SlotComponent<ActivityMascotsProps> = (props) => {
       `}</style>
       <div
         data-network-mascots=""
-        className="pointer-events-none fixed right-2 bottom-[var(--mobile-bottom-nav-height,4rem)] z-30 flex flex-row-reverse items-end gap-0.5 md:right-4 md:bottom-0"
+        className="pointer-events-none fixed right-2 bottom-[var(--shell-bottom-inset,var(--mobile-bottom-nav-height,calc(4rem+var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))))] z-30 flex flex-row-reverse items-end gap-0.5 md:right-4 md:bottom-[var(--shell-bottom-inset,0px)]"
       >
         {Array.from({ length: count }, (_, index) => (
           <div

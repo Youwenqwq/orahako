@@ -1,6 +1,7 @@
 import {
   defineDictionary,
   definePlugin,
+  STANDARD_SHELL_SLOTS,
   validatePluginManifest,
   type DerivedComponentProps,
   type ObservableSource,
@@ -26,14 +27,7 @@ const communityDictionary = defineDictionary({
 })
 
 /** Public shell slots shared by every replacement shell. */
-const shellChildren = {
-  "shell.gate": { kind: "chain" },
-  "shell.banner": { kind: "list" },
-  "shell.activity": { kind: "list" },
-  "shell.header.actions": { kind: "list" },
-  "shell.sidebar.footer": { kind: "list" },
-  "shell.overlay": { kind: "list" },
-} as const
+const shellChildren = STANDARD_SHELL_SLOTS
 
 interface CommunityShellInject {
   readonly hooks: {
@@ -67,12 +61,16 @@ const CommunityShell: SlotComponent<CommunityShellProps> = ({
   const bannerNode = renderSlot("shell.banner")
   const activityNode = renderSlot("shell.activity")
   const headerActionsNode = renderSlot("shell.header.actions")
+  const headerBelowNode = renderSlot("shell.header.below")
   const sidebarFooterNode = renderSlot("shell.sidebar.footer")
+  const dockNode = renderSlot("shell.dock")
   const overlayNode = renderSlot("shell.overlay")
 
   const shellBody = (
     <main
       style={{
+        display: "flex",
+        flexDirection: "column",
         minHeight: "100svh",
         background: "#101114",
         color: "#f4f4f5",
@@ -108,12 +106,13 @@ const CommunityShell: SlotComponent<CommunityShellProps> = ({
           </button>
         </div>
       </header>
+      {headerBelowNode}
       {bannerNode}
       <div
         style={{
           display: "grid",
+          flex: 1,
           gridTemplateColumns: "180px minmax(0, 1fr)",
-          minHeight: "calc(100svh - 62px)",
         }}
       >
         <nav
@@ -151,6 +150,7 @@ const CommunityShell: SlotComponent<CommunityShellProps> = ({
         </nav>
         <section style={sectionStyle}>{children ?? <p>{t("shell.empty")}</p>}</section>
       </div>
+      {dockNode}
     </main>
   )
 
