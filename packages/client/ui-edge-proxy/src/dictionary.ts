@@ -1,14 +1,14 @@
 export const edgeProxyDictionary = {
   zh: {
     title: "边缘代理",
-    onboardingDesc: "浏览器无法直接访问教务系统，需配置边缘代理进行中转。",
+    onboardingDesc: "浏览器无法直接访问部分外部站点，需配置边缘代理进行中转。",
     settings: {
       title: "边缘代理",
       description: "配置 Web 端请求转发节点与代理密钥",
     },
     endpointLabel: "代理地址",
     endpointPlaceholder: "https://your-proxy.workers.dev",
-    endpointHint: "支持自建的 Cloudflare Workers 或 EdgeOne Pages 边缘代理地址",
+    endpointHint: "支持自建的 Cloudflare Workers 或 EdgeOne Makers 边缘代理地址",
     tokenLabel: "边缘代理密钥",
     tokenPlaceholder: "输入代理密钥（若未开启鉴权可留空）",
     builtinTokenPlaceholder: "输入内置节点密钥",
@@ -40,14 +40,14 @@ export const edgeProxyDictionary = {
   en: {
     title: "Edge Proxy",
     onboardingDesc:
-      "Browsers cannot reach campus systems directly. Configure an edge proxy to relay requests.",
+      "Browsers cannot reach some external sites directly. Configure an edge proxy to relay requests.",
     settings: {
       title: "Edge Proxy",
       description: "Configure the Web relay endpoint and proxy token",
     },
     endpointLabel: "Proxy endpoint",
     endpointPlaceholder: "https://your-proxy.workers.dev",
-    endpointHint: "Supports self-hosted Cloudflare Workers or EdgeOne Pages edge proxies",
+    endpointHint: "Supports self-hosted Cloudflare Workers or EdgeOne Makers edge proxies",
     tokenLabel: "Edge proxy token",
     tokenPlaceholder: "Enter proxy token (leave empty if disabled)",
     builtinTokenPlaceholder: "Enter built-in node token",

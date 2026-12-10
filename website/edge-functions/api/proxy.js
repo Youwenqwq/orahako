@@ -1,7 +1,7 @@
 /**
- * 教务系统反向代理（Web 端传输层）。
+ * 外部站点反向代理（Web 端传输层）。
  *
- * 浏览器无法直连教务系统：CORS 拦截 + Cookie/User-Agent/Referer/Origin
+ * 浏览器无法直接访问部分外部站点：CORS 拦截 + Cookie/User-Agent/Referer/Origin
  * 均为 forbidden header。本函数接收客户端请求，做头部映射后转发到上游，
  * 再将上游响应重组返回。
  *
@@ -26,52 +26,21 @@
  *                          按 3500 字符分片重复出现（单个头部 value ≤4095B）
  *     其余上游头部原样透传（编码/长度/hop-by-hop 除外）
  *
+ * 环境变量：
+ * - ALLOWED_HOSTS（必填）：逗号分隔的目标域名白名单，支持精确域名与 `*.example.com`
+ *   后缀通配；配了 PROXY_TOKEN 时也支持 `*` 放行全部公网域名。
+ * - PROXY_TOKEN（强烈建议）：逗号分隔的代理密钥；未配置时不校验密钥且不允许 `*`。
+ * - ALLOWED_ORIGINS（可选）：逗号分隔的额外浏览器跨域 Origin。
+ *
  * 安全设计：
- * - 目标 host 硬编码白名单，仅默认端口，拒绝 URL userinfo，防止开放代理滥用；
- * - 浏览器跨域调用限制到站点 Origin（同源请求/curl 不受限），可通过环境变量
- *   ALLOWED_ORIGINS 逗号分隔追加；
- * - 代理密钥：配置环境变量 PROXY_TOKEN（逗号分隔可多个）后，
- *   请求须携带匹配的 X-Proxy-Token 头，否则返回 403/401 PROXY_AUTH_REQUIRED；
- *   未配置则完全不校验。校验为纯内存常量时间比较，无 KV/存储开销；
+ * - 内置私网/回环地址拦截（防 SSRF），仅允许默认端口并拒绝 URL userinfo；
+ * - 浏览器跨域调用限制到允许的 Origin（同源请求/curl 不受限）；
  * - 剥离代理链头（Proxy-Authorization / X-Forwarded-* 等），防止伪造上游视角；
- * - 不在此处记录任何请求体（含登录密码）。
- * - 注意：202.206.247.49（实践教学平台）上游为明文 HTTP，会话 cookie 在
- *   代理→上游段未加密，属上游服务限制。
+ * - 不在此处记录任何请求体（含登录凭据）。
  */
 
-// 上游目标白名单：YSU 教务相关域名 + 实践教学平台 IP + 微信扫码登录 + NBU
-// + zanao（森空鸟，私有玩具箱功能；API/CDN 仅明文 HTTP）
-const ALLOWED_HOSTS = new Set([
-  "cer.ysu.edu.cn",
-  "jwxt.ysu.edu.cn",
-  "ldxt.ysu.edu.cn",
-  "xgxt.ysu.edu.cn",
-  "202.206.247.49",
-  "open.weixin.qq.com",
-  "lp.open.weixin.qq.com",
-  "uis.nbu.edu.cn",
-  "ehall.nbu.edu.cn",
-  "jwxt.zmu.edu.cn",
-  "api.app.zanao.com",
-  "b1.cdn.zanao.com",
-  "b2.cdn.zanao.com",
-  // 森空鸟头像：user_info.headimgurl 为微信 http 直链，需代理中转
-  "thirdwx.qlogo.cn",
-  // 17wanxiao 智能水电（空调电表）查询
-  "xqh5.17wanxiao.com",
-  // 燕山大学在线综合支付平台（缴费查询，只读）
-  "epay.ysu.edu.cn",
-  // ehall 一卡通（余额查询，只读）
-  "ehall.ysu.edu.cn",
-  // 燕山大学图书馆共享空间（座位/研讨间预约）
-  "seat.ysu.edu.cn",
-  // Perlica 社区插件（账号与车辆服务）
-  "client3.uqbike.cn",
-])
-
-// 允许发起浏览器跨域调用的 Origin（同源请求无 Origin 头，不受限）。
-// 生产站点 orahako.welain.com；localhost:3000 为本地开发调试。
-const ALLOWED_ORIGINS = new Set(["https://orahako.welain.com", "http://localhost:3000"])
+// 默认允许发起浏览器跨域调用的 Origin（同源请求无 Origin 头，不受限）。
+const DEFAULT_ALLOWED_ORIGINS = new Set(["https://orahako.welain.com", "http://localhost:3000"])
 
 // 不从客户端透传的请求头（hop-by-hop、代理链头、由代理重新生成、或专用映射头）
 const SKIP_REQUEST_HEADERS = new Set([
@@ -105,7 +74,7 @@ const SKIP_REQUEST_HEADERS = new Set([
   "x-proxy-target",
   "x-proxy-token", // 代理鉴权密钥，不透传上游
   "x-proxy-check", // 连通性自检头，不透传上游
-  "if-modified-since", // 代理响应禁止条件缓存，避免静态目标（如 jwmobile/index）返回 304
+  "if-modified-since", // 代理响应禁止条件缓存，避免静态目标返回 304
   "if-none-match",
 ])
 
@@ -127,15 +96,98 @@ const SKIP_RESPONSE_HEADERS = new Set([
 
 const HEADER_VALUE_MAX = 3500 // 边缘函数头部 value 上限 4095B，留余量分片
 
+function parseCsvEnv(env, key) {
+  const raw = env?.[key] ?? globalThis?.[key]
+  if (typeof raw !== "string") return []
+  return raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+}
+
 function parseAllowedOrigins(env) {
-  const raw = env?.ALLOWED_ORIGINS ?? globalThis?.ALLOWED_ORIGINS
-  if (typeof raw !== "string" || !raw.trim()) return ALLOWED_ORIGINS
-  const merged = new Set(ALLOWED_ORIGINS)
-  for (const item of raw.split(",")) {
-    const trimmed = item.trim()
-    if (trimmed) merged.add(trimmed)
-  }
+  const extra = parseCsvEnv(env, "ALLOWED_ORIGINS")
+  if (extra.length === 0) return DEFAULT_ALLOWED_ORIGINS
+  const merged = new Set(DEFAULT_ALLOWED_ORIGINS)
+  for (const item of extra) merged.add(item)
   return merged
+}
+
+function parseAllowedHosts(env) {
+  return parseCsvEnv(env, "ALLOWED_HOSTS").map((h) => h.toLowerCase())
+}
+
+function isPrivateIpv4(host) {
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)
+  if (!match) return false
+  const octets = match.slice(1).map(Number)
+  if (octets.some((n) => n > 255)) return true
+  const [a, b] = octets
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    a >= 224
+  )
+}
+
+function isPrivateOrLoopbackHost(hostname) {
+  const lower = hostname.toLowerCase().replace(/^\[|\]$/g, "")
+  if (
+    lower === "localhost" ||
+    lower.endsWith(".localhost") ||
+    lower.endsWith(".local") ||
+    lower.endsWith(".internal")
+  ) {
+    return true
+  }
+  if (isPrivateIpv4(lower)) return true
+  if (lower.includes(":")) {
+    // IPv6 loopback / unspecified / unique-local / link-local / IPv4-mapped
+    if (lower === "::1" || lower === "::" || lower.startsWith("::ffff:")) return true
+    const firstSegment = Number.parseInt(lower.split(":")[0] || "0", 16)
+    if (!Number.isNaN(firstSegment)) {
+      if ((firstSegment & 0xfe00) === 0xfc00) return true // fc00::/7
+      if ((firstSegment & 0xffc0) === 0xfe80) return true // fe80::/10
+      if ((firstSegment & 0xff00) === 0xff00) return true // ff00::/8 multicast
+    }
+  }
+  return false
+}
+
+function evaluateTargetHost(hostname, allowedHosts, hasProxyToken) {
+  if (isPrivateOrLoopbackHost(hostname)) {
+    return { allowed: false, status: 403, message: `target host not allowed: ${hostname}` }
+  }
+  if (allowedHosts.length === 0) {
+    return { allowed: false, status: 500, message: "ALLOWED_HOSTS is not configured" }
+  }
+  const lower = hostname.toLowerCase()
+  for (const rule of allowedHosts) {
+    if (rule === "*") {
+      if (!hasProxyToken) {
+        return {
+          allowed: false,
+          status: 500,
+          message: 'ALLOWED_HOSTS="*" requires PROXY_TOKEN to be configured',
+        }
+      }
+      return { allowed: true }
+    }
+    if (rule.startsWith("*.")) {
+      const suffix = rule.slice(1) // ".example.com"
+      if (lower.endsWith(suffix) && lower.length > suffix.length) {
+        return { allowed: true }
+      }
+    } else if (lower === rule) {
+      return { allowed: true }
+    }
+  }
+  return { allowed: false, status: 403, message: `target host not allowed: ${hostname}` }
 }
 
 /**
@@ -172,12 +224,7 @@ function errorResponse(status, message, origin, code) {
 
 // 代理密钥列表：环境变量 PROXY_TOKEN，逗号分隔可配多个；未配置返回空数组
 function parseProxyTokens(env) {
-  const raw = env?.PROXY_TOKEN ?? globalThis?.PROXY_TOKEN
-  if (typeof raw !== "string") return []
-  return raw
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean)
+  return parseCsvEnv(env, "PROXY_TOKEN")
 }
 
 // 常量时间比较，避免逐字节短路泄露前缀信息
@@ -277,9 +324,13 @@ export async function onRequest({ request, env }) {
   if (target.protocol !== "https:" && target.protocol !== "http:") {
     return errorResponse(400, "only http/https targets are allowed", origin)
   }
-  if (!ALLOWED_HOSTS.has(target.hostname)) {
-    return errorResponse(403, `target host not allowed: ${target.hostname}`, origin)
+
+  const allowedHosts = parseAllowedHosts(env)
+  const hostCheck = evaluateTargetHost(target.hostname, allowedHosts, proxyTokens.length > 0)
+  if (!hostCheck.allowed) {
+    return errorResponse(hostCheck.status, hostCheck.message, origin)
   }
+
   if (target.port !== "") {
     // URL.port 对默认端口返回空串；非空即非默认端口（防端口探测）
     return errorResponse(400, "non-default port not allowed", origin)
@@ -288,9 +339,7 @@ export async function onRequest({ request, env }) {
     return errorResponse(400, "url userinfo not allowed", origin)
   }
 
-  // 片段不属于 HTTP 请求目标。EdgeOne fetch 会把 URL 里的 #fragment 原样带进
-  // 请求行，Tomcat 直接以 400 Bad Request 拒绝（jwmobile 登录跳转
-  // /jwmobile/index#/?token=... 就会命中）。这里统一剥离，客户端侧也有兜底。
+  // 片段不属于 HTTP 请求目标，统一剥离，客户端侧也有兜底。
   target.hash = ""
 
   // ── 构造上游请求 ──────────────────────────────────────────────────────

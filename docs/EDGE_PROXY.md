@@ -1,17 +1,21 @@
 # 自建 Web 边缘代理指南
 
-浏览器因同源策略（CORS）与受限请求头（`Cookie`、`User-Agent`、`Referer`、`Origin`）无法直接访问学校教务系统。在 Web PWA 中，酸橙盒通过边缘代理完成请求中转；原生 Android 客户端直接走原生网络栈，无需配置代理。
+浏览器因同源策略（CORS）与受限请求头（`Cookie`、`User-Agent`、`Referer`、`Origin`）无法直接访问部分外部站点。在 Web PWA 中，酸橙盒通过边缘代理完成请求中转；原生 Android 客户端直接走原生网络栈，无需配置代理。
 
-你可以将边缘代理部署在自己的 **Cloudflare Workers** 或 **腾讯云 EdgeOne Pages** 上，独享额度且完全掌控流量。
+你可以将边缘代理部署在自己的 **Cloudflare Workers** 或 **腾讯云 EdgeOne Makers** 上，独享额度且完全掌控流量。
 
 ---
 
 ## 环境变量
 
-| 变量名            | 必填 | 说明                                                                                    |
-| ----------------- | ---- | --------------------------------------------------------------------------------------- |
-| `PROXY_TOKEN`     | 推荐 | 代理密钥，多个密钥用英文逗号 `,` 分隔。不配置时不校验密钥（**强烈建议配置**，防止滥用） |
-| `ALLOWED_ORIGINS` | 可选 | 额外允许跨域调用的站点 Origin（逗号分隔）。默认已包含 `https://orahako.welain.com`      |
+| 变量名            | 必填 | 说明                                                                                                                                 |
+| ----------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `ALLOWED_HOSTS`   | 必填 | 允许转发的目标域名白名单，逗号分隔。支持精确域名、后缀通配（如 `*.example.edu.cn`）；**仅当同时配置了 `PROXY_TOKEN` 时**允许填写 `*` |
+| `PROXY_TOKEN`     | 推荐 | 代理密钥，多个密钥用英文逗号 `,` 分隔。不配置时不校验密钥且不允许 `ALLOWED_HOSTS=*`（**强烈建议配置**，防止滥用）                    |
+| `ALLOWED_ORIGINS` | 可选 | 额外允许跨域调用的站点 Origin（逗号分隔）。默认已包含 `https://orahako.welain.com`                                                   |
+
+> [!NOTE]
+> 代理内置私网与回环地址拦截（`localhost`、`127.0.0.0/8`、`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、`169.254.0.0/16`、IPv6 本地地址等），即使配置 `ALLOWED_HOSTS=*` 也不会放行内网目标。
 
 ---
 
@@ -19,35 +23,15 @@
 
 1. 登录 [Cloudflare Dashboard](https://dash.cloudflare.com/) → **Workers & Pages** → **Create** → **Create Worker**。
 2. 命名并部署后点击 **Edit code**，粘贴以下完整脚本并点击 **Deploy**。
-3. 进入 Worker 的 **Settings → Variables and Secrets**，新增 Secret `PROXY_TOKEN`（填一个自定义随机密钥）。
+3. 进入 Worker 的 **Settings → Variables and Secrets**，配置环境变量：
+   - Secret `PROXY_TOKEN`：填一个自定义随机密钥；
+   - Variable `ALLOWED_HOSTS`：填允许访问的域名（如 `*.example.edu.cn`），个人私有节点配好密钥后也可直接填 `*`。
 4. 将 Worker 地址（如 `https://orahako-proxy.<你的子域>.workers.dev`）和密钥填入酸橙盒的「边缘代理」配置页，点击测试连接即可。
 
 > [!TIP]
 > 如果你绑定了自定义域名（例如 `https://proxy.example.com`），直接使用自定义域名即可，国内访问通常比 `*.workers.dev` 更稳定。
 
 ```js
-const ALLOWED_HOSTS = new Set([
-  "cer.ysu.edu.cn",
-  "jwxt.ysu.edu.cn",
-  "ldxt.ysu.edu.cn",
-  "xgxt.ysu.edu.cn",
-  "202.206.247.49",
-  "open.weixin.qq.com",
-  "lp.open.weixin.qq.com",
-  "uis.nbu.edu.cn",
-  "ehall.nbu.edu.cn",
-  "jwxt.zmu.edu.cn",
-  "api.app.zanao.com",
-  "b1.cdn.zanao.com",
-  "b2.cdn.zanao.com",
-  "thirdwx.qlogo.cn",
-  "xqh5.17wanxiao.com",
-  "epay.ysu.edu.cn",
-  "ehall.ysu.edu.cn",
-  "seat.ysu.edu.cn",
-  "client3.uqbike.cn",
-])
-
 const DEFAULT_ALLOWED_ORIGINS = new Set(["https://orahako.welain.com", "http://localhost:3000"])
 
 const SKIP_REQUEST_HEADERS = new Set([
@@ -94,14 +78,20 @@ const SKIP_RESPONSE_HEADERS = new Set([
 
 const HEADER_VALUE_MAX = 3500
 
+function parseCsvEnv(env, key) {
+  const raw = env?.[key]
+  if (typeof raw !== "string") return []
+  return raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+}
+
 function parseAllowedOrigins(env) {
-  const raw = env?.ALLOWED_ORIGINS
-  if (typeof raw !== "string" || !raw.trim()) return DEFAULT_ALLOWED_ORIGINS
+  const extra = parseCsvEnv(env, "ALLOWED_ORIGINS")
+  if (extra.length === 0) return DEFAULT_ALLOWED_ORIGINS
   const merged = new Set(DEFAULT_ALLOWED_ORIGINS)
-  for (const item of raw.split(",")) {
-    const trimmed = item.trim()
-    if (trimmed) merged.add(trimmed)
-  }
+  for (const item of extra) merged.add(item)
   return merged
 }
 
@@ -128,13 +118,74 @@ function jsonResponse(status, body, origin) {
   })
 }
 
-function parseProxyTokens(env) {
-  const raw = env?.PROXY_TOKEN
-  if (typeof raw !== "string") return []
-  return raw
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean)
+function isPrivateIpv4(host) {
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)
+  if (!match) return false
+  const octets = match.slice(1).map(Number)
+  if (octets.some((n) => n > 255)) return true
+  const [a, b] = octets
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    a >= 224
+  )
+}
+
+function isPrivateOrLoopbackHost(hostname) {
+  const lower = hostname.toLowerCase().replace(/^\[|\]$/g, "")
+  if (
+    lower === "localhost" ||
+    lower.endsWith(".localhost") ||
+    lower.endsWith(".local") ||
+    lower.endsWith(".internal")
+  ) {
+    return true
+  }
+  if (isPrivateIpv4(lower)) return true
+  if (lower.includes(":")) {
+    if (lower === "::1" || lower === "::" || lower.startsWith("::ffff:")) return true
+    const first = Number.parseInt(lower.split(":")[0] || "0", 16)
+    if (!Number.isNaN(first)) {
+      if ((first & 0xfe00) === 0xfc00) return true
+      if ((first & 0xffc0) === 0xfe80) return true
+      if ((first & 0xff00) === 0xff00) return true
+    }
+  }
+  return false
+}
+
+function evaluateTargetHost(hostname, allowedHosts, hasProxyToken) {
+  if (isPrivateOrLoopbackHost(hostname)) {
+    return { allowed: false, status: 403, message: `target host not allowed: ${hostname}` }
+  }
+  if (allowedHosts.length === 0) {
+    return { allowed: false, status: 500, message: "ALLOWED_HOSTS is not configured" }
+  }
+  const lower = hostname.toLowerCase()
+  for (const rule of allowedHosts) {
+    if (rule === "*") {
+      if (!hasProxyToken) {
+        return {
+          allowed: false,
+          status: 500,
+          message: 'ALLOWED_HOSTS="*" requires PROXY_TOKEN to be configured',
+        }
+      }
+      return { allowed: true }
+    }
+    if (rule.startsWith("*.")) {
+      const suffix = rule.slice(1)
+      if (lower.endsWith(suffix) && lower.length > suffix.length) return { allowed: true }
+    } else if (lower === rule) {
+      return { allowed: true }
+    }
+  }
+  return { allowed: false, status: 403, message: `target host not allowed: ${hostname}` }
 }
 
 function timingSafeEqual(a, b) {
@@ -183,7 +234,7 @@ export default {
     }
 
     const isCheck = request.headers.get("x-proxy-check") === "1"
-    const tokens = parseProxyTokens(env)
+    const tokens = parseCsvEnv(env, "PROXY_TOKEN")
     if (tokens.length > 0) {
       const presented = request.headers.get("x-proxy-token") || ""
       if (!tokens.some((t) => timingSafeEqual(t, presented))) {
@@ -213,9 +264,13 @@ export default {
     if (target.protocol !== "https:" && target.protocol !== "http:") {
       return jsonResponse(400, { error: "only http/https targets are allowed" }, origin)
     }
-    if (!ALLOWED_HOSTS.has(target.hostname)) {
-      return jsonResponse(403, { error: `target host not allowed: ${target.hostname}` }, origin)
+
+    const allowedHosts = parseCsvEnv(env, "ALLOWED_HOSTS").map((h) => h.toLowerCase())
+    const hostCheck = evaluateTargetHost(target.hostname, allowedHosts, tokens.length > 0)
+    if (!hostCheck.allowed) {
+      return jsonResponse(hostCheck.status, { error: hostCheck.message }, origin)
     }
+
     if (target.port !== "") {
       return jsonResponse(400, { error: "non-default port not allowed" }, origin)
     }
@@ -286,13 +341,13 @@ export default {
 
 ---
 
-## 方式二：腾讯云 EdgeOne Pages
+## 方式二：腾讯云 EdgeOne Makers
 
-仓库内已提供可直接用于 EdgeOne Pages 边缘函数的实现：[website/edge-functions/api/proxy.js](../website/edge-functions/api/proxy.js)。
+仓库内已提供可直接用于 EdgeOne Makers 边缘函数的实现：[website/edge-functions/api/proxy.js](../website/edge-functions/api/proxy.js)。
 
 1. 新建一个空的 Git 仓库，将 `website/edge-functions/api/proxy.js` 放到仓库的 `edge-functions/api/proxy.js`。
-2. 在 EdgeOne Pages 控制台关联该仓库并部署。
-3. 在项目 **设置 → 环境变量** 中配置 `PROXY_TOKEN`（如需给自定义前端域名使用，同步配置 `ALLOWED_ORIGINS`）。
+2. 在 EdgeOne Makers 控制台关联该仓库并部署。
+3. 在项目 **设置 → 环境变量** 中配置 `ALLOWED_HOSTS` 与 `PROXY_TOKEN`（如需给自定义前端域名使用，同步配置 `ALLOWED_ORIGINS`）。
 4. 在酸橙盒的「边缘代理」配置中填入 `https://<你的域名>/api/proxy` 与对应密钥即可。
 
 ---
