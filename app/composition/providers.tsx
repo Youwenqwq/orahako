@@ -1,10 +1,29 @@
 "use client"
 
-import type { PluginHost } from "@orahako/kernel"
+import type { BootPendingPlugin, PluginHost } from "@orahako/kernel"
 import { KernelRecovery, OrahakoApp } from "@orahako/runtime-slots"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
 import { BootSplash } from "./boot-splash"
+
+const SLOW_BOOT_THRESHOLD_MS = 5000
+
+function formatSlowBootHint(pendingPlugins: readonly BootPendingPlugin[]): string {
+  if (pendingPlugins.length === 0) {
+    return "启动耗时较长，可尝试以安全模式进入"
+  }
+  if (pendingPlugins.length === 1) {
+    const target = pendingPlugins[0]!
+    return `「${target.name || target.id}」加载耗时较长，可能存在异常`
+  }
+  const names = pendingPlugins
+    .slice(0, 2)
+    .map((item) => `「${item.name || item.id}」`)
+    .join("、")
+  return pendingPlugins.length > 2
+    ? `${names} 等 ${pendingPlugins.length} 个插件加载耗时较长`
+    : `${names} 加载耗时较长`
+}
 
 /**
  * Wait until the browser has painted at least one frame so `BootSplash`'s
@@ -31,6 +50,21 @@ export function AppComposition() {
   const [error, setError] = useState<string>()
   const [splashVisible, setSplashVisible] = useState(true)
   const [splashExiting, setSplashExiting] = useState(false)
+  const [slowBoot, setSlowBoot] = useState(false)
+  const [pendingPlugins, setPendingPlugins] = useState<readonly BootPendingPlugin[]>([])
+  const appBuildRef = useRef<string | undefined>(undefined)
+
+  useEffect(() => {
+    if (host || error !== undefined) {
+      setSlowBoot(false)
+      return
+    }
+    if (typeof window === "undefined") return
+    const timer = window.setTimeout(() => {
+      setSlowBoot(true)
+    }, SLOW_BOOT_THRESHOLD_MS)
+    return () => window.clearTimeout(timer)
+  }, [host, error])
 
   useEffect(() => {
     let cancelled = false
@@ -58,7 +92,13 @@ export function AppComposition() {
         const [{ PluginHost }, { defaultCompositionSource }] = await coreChunksPromise
         if (cancelled) return
 
-        instance = new PluginHost(defaultCompositionSource, { loadPlatformModules })
+        appBuildRef.current = defaultCompositionSource.appBuild
+        instance = new PluginHost(defaultCompositionSource, {
+          loadPlatformModules,
+          onBootProgress: (pending) => {
+            if (!cancelled) setPendingPlugins(pending)
+          },
+        })
         boot = instance.bootstrap()
         await boot
         if (!cancelled) setHost(instance)
@@ -108,13 +148,37 @@ export function AppComposition() {
     setSplashVisible(false)
   }, [])
 
+  const handleEnterSafeMode = useCallback(() => {
+    void (async () => {
+      try {
+        const [{ requestSafeModeBoot }, { defaultCompositionSource }] = await Promise.all([
+          import("@orahako/kernel"),
+          import("./source"),
+        ])
+        requestSafeModeBoot(appBuildRef.current ?? defaultCompositionSource.appBuild)
+      } catch {
+        // Reload anyway if dynamic import fails.
+      }
+      if (typeof window !== "undefined") {
+        window.location.reload()
+      }
+    })()
+  }, [])
+
   if (error !== undefined) return <KernelRecovery message={error} />
   // Keep BootSplash in the exact same tree position before and after `host`
   // resolves so React never remounts it or restarts its compositor animations.
   return (
     <>
       {host ? <OrahakoApp host={host} /> : null}
-      {splashVisible ? <BootSplash exiting={splashExiting} onExited={handleSplashExited} /> : null}
+      {splashVisible ? (
+        <BootSplash
+          exiting={splashExiting}
+          onExited={handleSplashExited}
+          slowBootHint={slowBoot ? formatSlowBootHint(pendingPlugins) : undefined}
+          onEnterSafeMode={slowBoot ? handleEnterSafeMode : undefined}
+        />
+      ) : null}
     </>
   )
 }

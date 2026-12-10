@@ -50,7 +50,7 @@
   pointer-events: none;
   will-change: transform;
   backface-visibility: hidden;
-  animation: flight-float 1.8s infinite;
+  animation: flight-float 2.4s cubic-bezier(0.37, 0, 0.63, 1) infinite;
 }
 
 .flyerRow {
@@ -109,20 +109,10 @@
 @keyframes flight-float {
   0%,
   100% {
-    transform: translate3d(2.8%, -0.9%, 0);
-    animation-timing-function: ease-out;
-  }
-  25% {
-    transform: translate3d(-0.2%, -6.2%, 0);
-    animation-timing-function: ease-in;
+    transform: translate3d(0, -4.5%, 0);
   }
   50% {
-    transform: translate3d(-1.2%, -0.8%, 0);
-    animation-timing-function: ease-out;
-  }
-  75% {
-    transform: translate3d(-1%, 7.6%, 0);
-    animation-timing-function: ease-in;
+    transform: translate3d(0, 4.5%, 0);
   }
 }
 
@@ -196,5 +186,56 @@
   .speedTrack,
   .sparkle {
     animation: none;
+  }
+}
+
+.slowBoot {
+  position: fixed;
+  inset-inline: 24px;
+  bottom: calc(24px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+  animation: slow-boot-in 240ms ease-out both;
+}
+
+.slowBootText {
+  max-width: 20rem;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: color-mix(in srgb, var(--ink) 68%, transparent);
+}
+
+.safeModeButton {
+  padding: 7px 14px;
+  border: 1px solid color-mix(in srgb, var(--ink) 22%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+
+.safeModeButton:hover {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+
+.safeModeButton:active {
+  background: color-mix(in srgb, var(--ink) 14%, transparent);
+}
+
+@keyframes slow-boot-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
   }
 }

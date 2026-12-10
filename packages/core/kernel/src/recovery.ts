@@ -52,6 +52,21 @@ export function finishPluginBoot(): void {
   writeRecoveryState(next)
 }
 
+/**
+ * Arm safe mode for the next boot of `build` so the host skips external plugins
+ * immediately after reload without requiring repeated crashes.
+ */
+export function requestSafeModeBoot(build: string): void {
+  const next: PluginRecoveryState = {
+    phase: "starting",
+    build,
+    crashStreak: 2,
+    safeMode: true,
+  }
+  cachedState = next
+  writeRecoveryState(next)
+}
+
 export function resetPluginRecovery(): void {
   cachedState = undefined
   try {

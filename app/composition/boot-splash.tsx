@@ -43,6 +43,10 @@ export interface BootSplashProps {
   readonly exiting?: boolean
   /** Called once the exit transition finishes (or immediately under reduced motion). */
   readonly onExited?: () => void
+  /** Optional slow-boot hint shown at the bottom when startup takes unusually long. */
+  readonly slowBootHint?: string
+  /** Optional safe-mode recovery action shown alongside `slowBootHint`. */
+  readonly onEnterSafeMode?: () => void
 }
 
 /**
@@ -53,7 +57,12 @@ export interface BootSplashProps {
  * browser's GPU compositor thread to keep frames smooth even while the JS main
  * thread evaluates modules and bootstraps plugins.
  */
-export function BootSplash({ exiting = false, onExited }: BootSplashProps = {}) {
+export function BootSplash({
+  exiting = false,
+  onExited,
+  slowBootHint,
+  onEnterSafeMode,
+}: BootSplashProps = {}) {
   const notifiedRef = useRef(false)
 
   useEffect(() => {
@@ -146,6 +155,16 @@ export function BootSplash({ exiting = false, onExited }: BootSplashProps = {}) 
           </div>
         </div>
       </div>
+      {!exiting && slowBootHint ? (
+        <div className={styles.slowBoot} data-boot-slow="">
+          <p className={styles.slowBootText}>{slowBootHint}</p>
+          {onEnterSafeMode ? (
+            <button type="button" className={styles.safeModeButton} onClick={onEnterSafeMode}>
+              以安全模式启动
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </main>
   )
 }

@@ -324,4 +324,23 @@ describe("external-loader", () => {
       /Cyclic plugin import/
     )
   })
+
+  it("aborts hanging plugin entry imports when importTimeoutMs elapses", async () => {
+    const { api } = createFakeBlobUrls()
+    const pkg = parsePluginPackage(
+      encodeZip({
+        "manifest.json": JSON.stringify(validManifest()),
+        "dist/index.js": `export default () => {}\n`,
+      })
+    )
+
+    await expect(
+      loadExternalPlugin(pkg, {
+        blobUrls: api,
+        hostModules: {},
+        importTimeoutMs: 25,
+        importModule: () => new Promise(() => {}),
+      })
+    ).rejects.toThrow(/Timed out after 25ms/)
+  })
 })

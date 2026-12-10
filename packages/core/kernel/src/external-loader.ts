@@ -119,6 +119,8 @@ export interface ExternalPluginLoadOptions {
   hostModules?: HostModuleRegistry | Readonly<Record<string, string>>
   blobUrls?: BlobUrlApi
   importModule?: (url: string) => Promise<unknown>
+  /** Maximum time to wait for `importModule(entryUrl)` before aborting. */
+  importTimeoutMs?: number
 }
 
 let hostRegistrySequence = 0
@@ -395,7 +397,7 @@ export async function loadExternalPlugin(
 
     let namespace: unknown
     try {
-      namespace = await importModule(entryUrl)
+      namespace = await importWithTimeout(importModule, entryUrl, options.importTimeoutMs, entry)
     } catch (error) {
       throw new ExternalPluginError(
         "invalid-entry",
@@ -539,6 +541,36 @@ function deleteHostModuleStore(): void {
 
 function defaultImportModule(url: string): Promise<unknown> {
   return import(/* webpackIgnore: true */ /* turbopackIgnore: true */ /* @vite-ignore */ url)
+}
+
+function importWithTimeout(
+  importModule: (url: string) => Promise<unknown>,
+  url: string,
+  timeoutMs: number | undefined,
+  entry: string
+): Promise<unknown> {
+  if (timeoutMs === undefined || timeoutMs <= 0) {
+    return importModule(url)
+  }
+  return new Promise<unknown>((resolve, reject) => {
+    const timer = globalThis.setTimeout(() => {
+      reject(new Error(`Timed out after ${timeoutMs}ms while loading ${entry}`))
+    }, timeoutMs)
+    if (typeof timer === "object" && timer !== null && "unref" in timer) {
+      const unref = (timer as { unref?: unknown }).unref
+      if (typeof unref === "function") unref.call(timer)
+    }
+    importModule(url).then(
+      (value) => {
+        globalThis.clearTimeout(timer)
+        resolve(value)
+      },
+      (error) => {
+        globalThis.clearTimeout(timer)
+        reject(error)
+      }
+    )
+  })
 }
 
 function errorMessage(error: unknown): string {

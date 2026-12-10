@@ -26,6 +26,8 @@ import {
   nextPluginBootState,
   PluginHost,
   PluginPackageStore,
+  requestSafeModeBoot,
+  type BootPendingPlugin,
 } from "@orahako/kernel"
 
 function makeManifest(id: string, extra: Partial<PluginManifest> = {}): PluginManifest {
@@ -1794,6 +1796,73 @@ describe("PluginHost boot, bundles, and recovery", () => {
       expect(registered[1]?.pluginId).toBe("app.lazy-i18n")
     } finally {
       await host.dispose()
+    }
+  })
+
+  it("fast-fails unsatisfiable waiting plugins, reports boot progress, and arms safe mode via requestSafeModeBoot", async () => {
+    const waitingBuiltin = definePlugin({
+      manifest: makeManifest("app.waiting-feature", {
+        inject: ["missingService" as never],
+      }),
+      inject: ["missingService" as never] as const,
+      apply() {},
+    })
+
+    const progressLog: Array<readonly BootPendingPlugin[]> = []
+    const host = new PluginHost(
+      {
+        appVersion: "0.17.0",
+        appBuild: "b-fast-fail",
+        composition: {
+          id: "test.fast-fail",
+          version: 1,
+          defaults: {},
+          plugins: [{ id: waitingBuiltin.manifest.id }],
+        },
+        plugins: [waitingBuiltin],
+      },
+      {
+        loadPlatformModules: async () => ({ "@orahako/sdk": SdkNamespace }),
+        packages: new PluginPackageStore({ backend: createMemoryPackageBackend() }),
+        pluginStartTimeoutMs: 5000,
+        onBootProgress: (pending) => {
+          progressLog.push(pending)
+        },
+      }
+    )
+
+    try {
+      const startedAt = Date.now()
+      await host.bootstrap()
+      const elapsed = Date.now() - startedAt
+      // Must fail immediately instead of waiting for the 5000ms start timeout.
+      expect(elapsed).toBeLessThan(1000)
+      expect(host.loadErrors.get("app.waiting-feature")).toContain("Missing required services")
+      expect(progressLog).toEqual([])
+    } finally {
+      await host.dispose()
+    }
+
+    // requestSafeModeBoot arms safe mode for the next boot of the same build.
+    const memory = new Map<string, string>()
+    const originalStorage = globalThis.localStorage
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: (key: string) => memory.get(key) ?? null,
+        setItem: (key: string, value: string) => memory.set(key, value),
+        removeItem: (key: string) => memory.delete(key),
+      },
+    })
+    try {
+      requestSafeModeBoot("b-safe-arm")
+      const next = beginPluginBoot("b-safe-arm")
+      expect(next.safeMode).toBe(true)
+    } finally {
+      Object.defineProperty(globalThis, "localStorage", {
+        configurable: true,
+        value: originalStorage,
+      })
     }
   })
 })

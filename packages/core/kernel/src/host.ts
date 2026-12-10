@@ -244,6 +244,11 @@ export function createPluginHostPreferences(
   }
 }
 
+export interface BootPendingPlugin {
+  readonly id: string
+  readonly name: string
+}
+
 export interface PluginHostOptions {
   readonly platformModules?: Readonly<Record<string, object>>
   readonly loadPlatformModules?: () => Promise<Readonly<Record<string, object>>>
@@ -251,6 +256,8 @@ export interface PluginHostOptions {
   readonly preferences?: PluginHostPreferences
   readonly bootFinishDelayMs?: number
   readonly pluginStartTimeoutMs?: number
+  /** Called whenever the set of external plugins currently loading/starting during boot changes. */
+  readonly onBootProgress?: (pending: readonly BootPendingPlugin[]) => void
 }
 
 export class PluginHost {
@@ -273,6 +280,8 @@ export class PluginHost {
   private readonly loadPlatformModules?: () => Promise<Readonly<Record<string, object>>>
   private readonly bootFinishDelayMs: number
   private readonly pluginStartTimeoutMs: number
+  private readonly onBootProgress?: (pending: readonly BootPendingPlugin[]) => void
+  private readonly pendingBootPlugins = new Map<string, string>()
   private readonly external = new Map<string, LoadedExternalPlugin>()
   private readonly styleElements = new Map<string, HTMLStyleElement[]>()
   private readonly compositionPlugins: ReadonlyMap<string, CompositionPlugin>
@@ -312,6 +321,7 @@ export class PluginHost {
     this.preferences = options.preferences ?? createPluginHostPreferences()
     this.bootFinishDelayMs = options.bootFinishDelayMs ?? 2000
     this.pluginStartTimeoutMs = options.pluginStartTimeoutMs ?? 10_000
+    this.onBootProgress = options.onBootProgress
 
     this.runtime.context.set("packageRuntime", {
       installFromUrl: (
@@ -1007,18 +1017,32 @@ export class PluginHost {
             this.runtime.start(id)
             if (this.runtime.get(id)?.status !== "active") {
               pendingIds.push(id)
+            } else {
+              this.clearPendingBootPlugin(id)
             }
           } catch (error) {
             this.loadErrors.set(id, errorMessage(error))
+            this.clearPendingBootPlugin(id)
           }
         }
       })
-      const results = await Promise.allSettled(
-        pendingIds.map((id) => this.runtime.startAndWait(id, this.pluginStartTimeoutMs))
-      )
-      for (const [index, result] of results.entries()) {
-        if (result.status === "rejected") {
-          this.loadErrors.set(pendingIds[index]!, errorMessage(result.reason))
+      const hasStarting = pendingIds.some((id) => this.runtime.get(id)?.status === "starting")
+      if (hasStarting) {
+        const results = await Promise.allSettled(
+          pendingIds.map((id) =>
+            this.runtime.startAndWait(id, this.pluginStartTimeoutMs).finally(() => {
+              this.clearPendingBootPlugin(id)
+            })
+          )
+        )
+        for (const [index, result] of results.entries()) {
+          if (result.status === "rejected") {
+            this.loadErrors.set(pendingIds[index]!, errorMessage(result.reason))
+          }
+        }
+      } else {
+        for (const id of pendingIds) {
+          this.clearPendingBootPlugin(id)
         }
       }
       for (const id of ordered) {
@@ -1122,28 +1146,60 @@ export class PluginHost {
     }
   }
 
+  private emitBootProgress(): void {
+    if (!this.onBootProgress) return
+    const pending: BootPendingPlugin[] = []
+    for (const [id, name] of this.pendingBootPlugins) {
+      pending.push({ id, name })
+    }
+    this.onBootProgress(pending)
+  }
+
+  private clearPendingBootPlugin(id: string): void {
+    if (this.pendingBootPlugins.delete(id)) {
+      this.emitBootProgress()
+    }
+  }
+
   private async loadInstalled(): Promise<void> {
     const installed = await this.packages.listSnapshots()
     const enabled = installed.filter(
       (snapshot) => !this.preferences.isPluginDisabled(snapshot.manifest.id)
     )
     if (enabled.length === 0) return
+    for (const snapshot of enabled) {
+      this.pendingBootPlugins.set(snapshot.manifest.id, snapshot.manifest.name)
+    }
+    this.emitBootProgress()
+
     const loadedIds: string[] = []
-    const results = await Promise.allSettled(
-      enabled.map(async (snapshot) => {
-        await this.loadSnapshot(snapshot, false, false)
-        return snapshot.manifest.id
-      })
-    )
-    for (const [index, result] of results.entries()) {
-      const id = enabled[index]!.manifest.id
-      if (result.status === "fulfilled") {
-        loadedIds.push(result.value)
-      } else {
-        this.loadErrors.set(id, errorMessage(result.reason))
+    try {
+      const results = await Promise.allSettled(
+        enabled.map(async (snapshot) => {
+          try {
+            await this.loadSnapshot(snapshot, false, false)
+            return snapshot.manifest.id
+          } catch (error) {
+            this.clearPendingBootPlugin(snapshot.manifest.id)
+            throw error
+          }
+        })
+      )
+      for (const [index, result] of results.entries()) {
+        const id = enabled[index]!.manifest.id
+        if (result.status === "fulfilled") {
+          loadedIds.push(result.value)
+        } else {
+          this.loadErrors.set(id, errorMessage(result.reason))
+        }
+      }
+      await this.mountGroup(loadedIds)
+    } finally {
+      if (this.pendingBootPlugins.size > 0) {
+        this.pendingBootPlugins.clear()
+        this.emitBootProgress()
       }
     }
-    await this.mountGroup(loadedIds)
   }
 
   private async load(id: string, replaceActive: boolean, start = true): Promise<void> {
@@ -1169,6 +1225,7 @@ export class PluginHost {
     this.assertAppCompatible(manifest)
     const loaded = await loadExternalPlugin(snapshot, {
       hostModules: await this.resolveHostModules(),
+      importTimeoutMs: this.pluginStartTimeoutMs,
     })
     const previous = this.external.get(id)
     const shouldStart = start && (replaceActive || !previous)
