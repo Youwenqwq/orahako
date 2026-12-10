@@ -13,7 +13,7 @@ import {
   ShieldCheck,
   Trash2,
 } from "lucide-react"
-import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react"
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import semver from "semver"
 import { toast } from "sonner"
 import {
@@ -118,6 +118,7 @@ export type PluginDetailPageProps = DerivedComponentProps<
 >
 
 const DEFAULT_VISIBLE_VERSIONS = 3
+const README_COLLAPSED_MAX_HEIGHT = 256
 const LazyMarkdown = lazy(() => import("react-markdown"))
 
 function formatBytes(bytes: number): string {
@@ -228,7 +229,11 @@ export function PluginDetailContent(props: PluginDetailContentProps) {
   } | null>(null)
   const [activeVersionTarget, setActiveVersionTarget] = useState<string | null>(null)
   const [expandedVersionsFor, setExpandedVersionsFor] = useState<string | null>(null)
+  const [expandedReadmeFor, setExpandedReadmeFor] = useState<string | null>(null)
+  const [readmeOverflowed, setReadmeOverflowed] = useState(false)
+  const readmeContentRef = useRef<HTMLDivElement | null>(null)
   const versionsExpanded = expandedVersionsFor === pluginId
+  const readmeExpanded = expandedReadmeFor === pluginId
 
   const isMobile = useIsMobile()
   const currentFormFactor: PluginFormFactor = isMobile ? "mobile" : "desktop"
@@ -319,6 +324,25 @@ export function PluginDetailContent(props: PluginDetailContentProps) {
       cancelled = true
     }
   }, [pluginId, displayHomepage, repositorySlug])
+
+  useEffect(() => {
+    if (!readmeResult) {
+      setReadmeOverflowed(false)
+      return
+    }
+    const el = readmeContentRef.current
+    if (!el) return
+    const measure = () => {
+      setReadmeOverflowed(el.scrollHeight > README_COLLAPSED_MAX_HEIGHT + 16)
+    }
+    measure()
+    if (typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => {
+      observer.disconnect()
+    }
+  }, [readmeResult])
 
   const detailMarkdownComponents = useMemo(() => {
     if (!readmeResult) return markdownComponents
@@ -680,13 +704,46 @@ export function PluginDetailContent(props: PluginDetailContentProps) {
         <SettingsSection title={t("detailSectionReadme")}>
           <div
             data-detail-readme=""
-            className="space-y-2 overflow-hidden rounded-2xl bg-card px-4 py-3.5 text-sm"
+            data-detail-readme-expanded={readmeExpanded ? "true" : "false"}
+            className="overflow-hidden rounded-2xl bg-card"
           >
-            <Suspense fallback={null}>
-              <LazyMarkdown components={detailMarkdownComponents}>
-                {readmeResult.markdown}
-              </LazyMarkdown>
-            </Suspense>
+            <div
+              className="relative overflow-hidden transition-[max-height] duration-200"
+              style={
+                !readmeExpanded && readmeOverflowed
+                  ? { maxHeight: `${README_COLLAPSED_MAX_HEIGHT}px` }
+                  : undefined
+              }
+            >
+              <div ref={readmeContentRef} className="space-y-2 px-4 py-3.5 text-sm">
+                <Suspense fallback={null}>
+                  <LazyMarkdown components={detailMarkdownComponents}>
+                    {readmeResult.markdown}
+                  </LazyMarkdown>
+                </Suspense>
+              </div>
+              {!readmeExpanded && readmeOverflowed && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-card via-card/85 to-transparent"
+                />
+              )}
+            </div>
+            {readmeOverflowed && (
+              <button
+                type="button"
+                data-detail-readme-toggle=""
+                onClick={() => setExpandedReadmeFor(readmeExpanded ? null : pluginId)}
+                className="flex w-full cursor-pointer items-center justify-center gap-1.5 border-t border-border/50 px-4 py-2.5 text-xs font-medium text-primary transition-colors active:bg-muted/60"
+              >
+                {readmeExpanded ? t("detailCollapseReadme") : t("detailExpandReadme")}
+                {readmeExpanded ? (
+                  <ChevronUp className="size-3.5" />
+                ) : (
+                  <ChevronDown className="size-3.5" />
+                )}
+              </button>
+            )}
           </div>
         </SettingsSection>
       )}
