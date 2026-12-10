@@ -10,6 +10,7 @@ import {
   type PluginPackageRuntime,
 } from "@orahako/sdk"
 import "./slots"
+export type { OnboardingSchoolFooterOwner, OnboardingStepOwner } from "./slots"
 import { OnboardingDebugPanel } from "./debug-panel"
 import {
   onboardingDictionary,
@@ -170,6 +171,39 @@ export const onboardingPlugin = definePlugin({
     let importedSchools: OnboardingSchoolChoice[] = []
     let discoveredMarketPlugins: readonly MarketplacePlugin[] = []
 
+    const resolveExtraSteps = (): readonly string[] => {
+      const seen = new Set<string>()
+      return slots
+        .getSnapshot()
+        .contributions.filter(
+          (entry) =>
+            entry.slot === "onboarding.step" &&
+            typeof entry.key === "string" &&
+            entry.key.trim().length > 0
+        )
+        .slice()
+        .sort((a, b) => (a.order ?? 100) - (b.order ?? 100))
+        .reduce<string[]>((acc, entry) => {
+          const key = entry.key!.trim()
+          if (!seen.has(key)) {
+            seen.add(key)
+            acc.push(key)
+          }
+          return acc
+        }, [])
+    }
+
+    const extraSteps = createObservableSource<readonly string[]>(resolveExtraSteps())
+    const syncExtraSteps = (): void => {
+      const next = resolveExtraSteps()
+      const current = extraSteps.getSnapshot()
+      if (next.length === current.length && next.every((item, index) => item === current[index])) {
+        return
+      }
+      extraSteps.set(next)
+    }
+    const unsubscribeSlots = slots.subscribe(syncExtraSteps)
+
     const syncSchools = (): void => {
       schools.set(
         mergeDiscoveredSchools(configuredSchools, importedSchools, discoveredMarketPlugins)
@@ -284,6 +318,7 @@ export const onboardingPlugin = definePlugin({
               schoolsLoading,
               schoolsError,
               preview,
+              extraSteps,
             },
             retrySchoolDiscovery: () => {
               void discoverSchools()
@@ -343,6 +378,7 @@ export const onboardingPlugin = definePlugin({
 
     ctx.effect(() => () => {
       disposed = true
+      unsubscribeSlots()
       store.dispose()
     })
   },

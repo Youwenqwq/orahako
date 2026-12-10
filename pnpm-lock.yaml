@@ -320,15 +320,15 @@ importers:
       '@orahako/theme-default':
         specifier: workspace:*
         version: link:packages/client/theme-default
-      '@orahako/ui-activation':
-        specifier: workspace:*
-        version: link:packages/client/ui-activation
       '@orahako/ui-analytics':
         specifier: workspace:*
         version: link:packages/client/ui-analytics
       '@orahako/ui-announcement':
         specifier: workspace:*
         version: link:packages/client/ui-announcement
+      '@orahako/ui-edge-proxy':
+        specifier: workspace:*
+        version: link:packages/client/ui-edge-proxy
       '@orahako/ui-mfa':
         specifier: workspace:*
         version: link:packages/plugins/ui-mfa
@@ -527,52 +527,6 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@26.6.11)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15))
 
-  packages/client/ui-activation:
-    dependencies:
-      '@orahako/sdk':
-        specifier: workspace:*
-        version: link:../../core/sdk
-      '@orahako/ui-primitives':
-        specifier: workspace:*
-        version: link:../../core/ui-primitives
-      react:
-        specifier: ^19.0.0
-        version: 19.3.1
-      react-dom:
-        specifier: ^19.0.0
-        version: 19.3.1(react@19.3.1)
-    devDependencies:
-      '@orahako/kernel':
-        specifier: workspace:*
-        version: link:../../core/kernel
-      '@orahako/runtime-http':
-        specifier: workspace:*
-        version: link:../../runtime/http
-      '@orahako/runtime-i18n':
-        specifier: workspace:*
-        version: link:../../runtime/i18n
-      '@orahako/runtime-slots':
-        specifier: workspace:*
-        version: link:../../runtime/slots
-      '@orahako/runtime-storage':
-        specifier: workspace:*
-        version: link:../../runtime/storage
-      '@types/node':
-        specifier: ^26.6.11
-        version: 26.6.11
-      '@types/react':
-        specifier: ^19.2.15
-        version: 19.3.3
-      '@types/react-dom':
-        specifier: ^19.2.3
-        version: 19.3.0(@types/react@19.3.3)
-      typescript:
-        specifier: ^6.0.3
-        version: 6.0.3
-      vitest:
-        specifier: ^5.1.2
-        version: 5.1.2(@types/node@26.6.11)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15))
-
   packages/client/ui-analytics:
     dependencies:
       '@orahako/sdk':
@@ -643,6 +597,61 @@ importers:
       '@orahako/runtime-i18n':
         specifier: workspace:*
         version: link:../../runtime/i18n
+      '@orahako/runtime-slots':
+        specifier: workspace:*
+        version: link:../../runtime/slots
+      '@orahako/runtime-storage':
+        specifier: workspace:*
+        version: link:../../runtime/storage
+      '@types/node':
+        specifier: ^26.6.11
+        version: 26.6.11
+      '@types/react':
+        specifier: ^19.2.15
+        version: 19.3.3
+      '@types/react-dom':
+        specifier: ^19.2.3
+        version: 19.3.0(@types/react@19.3.3)
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@types/node@26.6.11)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15))
+
+  packages/client/ui-edge-proxy:
+    dependencies:
+      '@orahako/sdk':
+        specifier: workspace:*
+        version: link:../../core/sdk
+      '@orahako/ui-primitives':
+        specifier: workspace:*
+        version: link:../../core/ui-primitives
+      lucide-react:
+        specifier: ^1.47.0
+        version: 1.87.0(@types/react@19.3.3)(react@19.3.1)
+      react:
+        specifier: ^19.0.0
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.0.0
+        version: 19.3.1(react@19.3.1)
+    devDependencies:
+      '@orahako/kernel':
+        specifier: workspace:*
+        version: link:../../core/kernel
+      '@orahako/plugin-onboarding':
+        specifier: workspace:*
+        version: link:../../plugins/onboarding
+      '@orahako/runtime-http':
+        specifier: workspace:*
+        version: link:../../runtime/http
+      '@orahako/runtime-i18n':
+        specifier: workspace:*
+        version: link:../../runtime/i18n
+      '@orahako/runtime-settings':
+        specifier: workspace:*
+        version: link:../../runtime/settings
       '@orahako/runtime-slots':
         specifier: workspace:*
         version: link:../../runtime/slots

@@ -1,5 +1,5 @@
 {
-  "name": "@orahako/ui-activation",
+  "name": "@orahako/ui-edge-proxy",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -9,7 +9,8 @@
   },
   "dependencies": {
     "@orahako/sdk": "workspace:*",
-    "@orahako/ui-primitives": "workspace:*"
+    "@orahako/ui-primitives": "workspace:*",
+    "lucide-react": "^1.47.0"
   },
   "peerDependencies": {
     "react": "^19.0.0",
@@ -17,8 +18,10 @@
   },
   "devDependencies": {
     "@orahako/kernel": "workspace:*",
+    "@orahako/plugin-onboarding": "workspace:*",
     "@orahako/runtime-http": "workspace:*",
     "@orahako/runtime-i18n": "workspace:*",
+    "@orahako/runtime-settings": "workspace:*",
     "@orahako/runtime-slots": "workspace:*",
     "@orahako/runtime-storage": "workspace:*",
     "@types/node": "^26.6.11",

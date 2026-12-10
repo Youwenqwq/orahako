@@ -67,7 +67,7 @@
     "@orahako/runtime-ui": "workspace:*",
     "@orahako/sdk": "workspace:*",
     "@orahako/theme-default": "workspace:*",
-    "@orahako/ui-activation": "workspace:*",
+    "@orahako/ui-edge-proxy": "workspace:*",
     "@orahako/ui-analytics": "workspace:*",
     "@orahako/ui-announcement": "workspace:*",
     "@orahako/ui-mfa": "workspace:*",

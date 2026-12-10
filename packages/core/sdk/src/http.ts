@@ -42,11 +42,16 @@ export interface HttpRequest {
   readonly url: string
   readonly headers?: Readonly<Record<string, string>>
   /**
-   * Headers sent exclusively to the Web proxy endpoint (e.g., proxy gate
-   * credentials). Ignored by `transport: "direct"` and native Capacitor
-   * requests so proxy secrets never leak to target servers.
+   * Headers sent exclusively to the Web proxy endpoint (e.g., proxy auth
+   * tokens). Ignored by `transport: "direct"` and native Capacitor requests
+   * so proxy secrets never leak to target servers.
    */
   readonly proxyHeaders?: Readonly<Record<string, string>>
+  /**
+   * Optional per-request Web proxy endpoint URL overriding the HTTP runtime's
+   * default `proxyPath`. Ignored by `transport: "direct"` and native builds.
+   */
+  readonly proxyUrl?: string
   readonly cookies?: readonly CookieEntry[]
   readonly body?: string | URLSearchParams | FormData
   readonly redirect: "manual" | "follow"

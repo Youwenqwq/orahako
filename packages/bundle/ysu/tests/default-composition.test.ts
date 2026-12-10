@@ -7,7 +7,7 @@ import { createDefaultCompositionSource } from "../../../../app/composition/sour
 
 const previousDeployment = vi.hoisted(() => {
   const previous = process.env.NEXT_PUBLIC_APP_DEPLOYMENT
-  process.env.NEXT_PUBLIC_APP_DEPLOYMENT = "edgeone-pwa"
+  process.env.NEXT_PUBLIC_APP_DEPLOYMENT = "pwa"
   return previous
 })
 
@@ -32,7 +32,7 @@ describe("default composition", () => {
     expect(ids).toContain("ysu.provider")
     expect(ids).not.toContain("orahako.ecard")
     expect(ids).not.toContain("orahako.epay")
-    expect(ids).not.toContain("orahako.activation")
+    expect(ids).not.toContain("orahako.edge-proxy")
     expect(PLUGIN_API_VERSION).toBe(1)
     expect(plugins.every(({ manifest }) => manifest.apiVersion === PLUGIN_API_VERSION)).toBe(true)
     expect(composition.market?.indexUrl).toBe("https://orahako.welain.com/api/plugins")
@@ -100,23 +100,23 @@ describe("default composition", () => {
     })
   })
 
-  it("installs activation only for the EdgeOne PWA deployment", () => {
-    const pwaSource = createDefaultCompositionSource({ deployment: "edgeone-pwa" })
+  it("installs edge-proxy only for the Web PWA deployment", () => {
+    const pwaSource = createDefaultCompositionSource({ deployment: "pwa" })
     const pwaIds = pwaSource.composition.plugins.map(({ id }) => id)
-    expect(pwaIds).toContain("orahako.activation")
-    expect(pwaSource.composition.plugins.find(({ id }) => id === "orahako.activation")).toEqual({
-      id: "orahako.activation",
-      config: { required: true },
+    expect(pwaIds).toContain("orahako.edge-proxy")
+    expect(pwaSource.composition.plugins.find(({ id }) => id === "orahako.edge-proxy")).toEqual({
+      id: "orahako.edge-proxy",
+      config: {},
       protected: true,
     })
-    expect(pwaSource.plugins.some(({ manifest }) => manifest.id === "orahako.activation")).toBe(
+    expect(pwaSource.plugins.some(({ manifest }) => manifest.id === "orahako.edge-proxy")).toBe(
       true
     )
     expect([...pwaIds].sort()).toEqual(pwaSource.plugins.map(({ manifest }) => manifest.id).sort())
     expect(pwaIds).not.toContain("orahako.meter")
 
-    expect(composition.plugins.some(({ id }) => id === "orahako.activation")).toBe(false)
-    expect(plugins.some(({ manifest }) => manifest.id === "orahako.activation")).toBe(false)
+    expect(composition.plugins.some(({ id }) => id === "orahako.edge-proxy")).toBe(false)
+    expect(plugins.some(({ manifest }) => manifest.id === "orahako.edge-proxy")).toBe(false)
   })
 
   it("boots and registers the protected YSU provider", async () => {
@@ -140,7 +140,7 @@ describe("default composition", () => {
       expect(host.runtime.context.get("motion")).toBeDefined()
       expect(host.runtime.context.get("mediaPlayback")).toBeDefined()
       expect(host.runtime.context.get("schedule")).toBeDefined()
-      expect(host.runtime.get("orahako.activation")).toBeUndefined()
+      expect(host.runtime.get("orahako.edge-proxy")).toBeUndefined()
       expect(() => host.disable("ysu.provider")).toThrow("protected by the active composition")
     } finally {
       host.dispose()

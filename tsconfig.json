@@ -76,8 +76,8 @@
       "@orahako/theme-default": [
         "./packages/client/theme-default/src/index.ts"
       ],
-      "@orahako/ui-activation": [
-        "./packages/client/ui-activation/src/index.ts"
+      "@orahako/ui-edge-proxy": [
+        "./packages/client/ui-edge-proxy/src/index.ts"
       ],
       "@orahako/ui-analytics": [
         "./packages/client/ui-analytics/src/index.ts"

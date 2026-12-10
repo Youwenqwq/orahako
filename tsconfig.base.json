@@ -31,7 +31,7 @@
       "@orahako/academic-kit": ["./packages/edu/kit/src/index.ts"],
       "@orahako/academic-runtime": ["./packages/edu/runtime/src/index.ts"],
       "@orahako/theme-default": ["./packages/client/theme-default/src/index.ts"],
-      "@orahako/ui-activation": ["./packages/client/ui-activation/src/index.ts"],
+      "@orahako/ui-edge-proxy": ["./packages/client/ui-edge-proxy/src/index.ts"],
       "@orahako/ui-analytics": ["./packages/client/ui-analytics/src/index.ts"],
       "@orahako/ui-announcement": ["./packages/client/ui-announcement/src/index.ts"],
       "@orahako/ui-mfa": ["./packages/plugins/ui-mfa/src/index.ts"],

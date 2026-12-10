@@ -433,7 +433,7 @@ export async function executeTransportHop(
   if (req.transport === "direct") {
     return directHttpSend(req)
   }
-  const proxyPath = options?.proxyPath ?? DEFAULT_PROXY_PATH
+  const proxyPath = req.proxyUrl?.trim() || options?.proxyPath || DEFAULT_PROXY_PATH
   return proxyHttpSend(req, proxyPath)
 }
 

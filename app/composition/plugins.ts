@@ -46,10 +46,10 @@ import uiShellPlugin from "@orahako/ui-shell"
 import updaterPlugin from "@orahako/ui-updater"
 
 // Next.js inlines this deployment marker. The conditional import is removed from
-// native build graphs instead of leaving an unused activation chunk behind.
-const pwaActivationPlugin =
-  process.env.NEXT_PUBLIC_APP_DEPLOYMENT === "edgeone-pwa"
-    ? (await import("@orahako/ui-activation")).activationPlugin
+// native build graphs instead of leaving an unused edge-proxy chunk behind.
+const pwaEdgeProxyPlugin =
+  process.env.NEXT_PUBLIC_APP_DEPLOYMENT === "pwa"
+    ? (await import("@orahako/ui-edge-proxy")).edgeProxyPlugin
     : undefined
 
 export const platformPlugins = [
@@ -106,14 +106,14 @@ export const defaultPlugins = [
 ] satisfies readonly CompositionPlugin[]
 
 export interface DefaultPluginOptions {
-  /** EdgeOne PWA deployments are the only composition that installs activation. */
-  readonly activation?: boolean
+  /** Web PWA deployments are the only composition that installs the edge proxy plugin. */
+  readonly edgeProxy?: boolean
 }
 
 export function createDefaultPlugins(
   options: DefaultPluginOptions = {}
 ): readonly CompositionPlugin[] {
-  return options.activation && pwaActivationPlugin
-    ? [...defaultPlugins, pwaActivationPlugin]
+  return options.edgeProxy && pwaEdgeProxyPlugin
+    ? [...defaultPlugins, pwaEdgeProxyPlugin]
     : defaultPlugins
 }

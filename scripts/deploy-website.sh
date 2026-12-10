@@ -7,7 +7,7 @@ set -euo pipefail
 echo ""
 echo "Building web app bundle..."
 # EdgeOne is the only deployment that enables the activation-gated PWA proxy.
-APP_BASE_PATH=/app APP_DEPLOYMENT=edgeone-pwa pnpm run build
+APP_BASE_PATH=/app APP_DEPLOYMENT=pwa pnpm run build
 rm -rf website/public/app
 mkdir -p website/public/app
 cp -r dist/. website/public/app/

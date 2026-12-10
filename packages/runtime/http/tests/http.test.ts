@@ -158,9 +158,9 @@ describe("httpRuntimePlugin waterfall pipeline, proxy & native transports, and f
   it("chains http/request and http/response waterfalls in registration order and cleans up stopped interceptors", async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       const headers = new Headers(init?.headers)
-      const token = headers.get("x-activation")
+      const token = headers.get("x-proxy-token")
       if (token !== "valid-token") {
-        return new Response(JSON.stringify({ code: "ACTIVATION_REQUIRED" }), {
+        return new Response(JSON.stringify({ code: "PROXY_AUTH_REQUIRED" }), {
           status: 403,
           headers: { "content-type": "application/json" },
         })
@@ -218,7 +218,7 @@ describe("httpRuntimePlugin waterfall pipeline, proxy & native transports, and f
             headers: {
               ...req.headers,
               "x-trace": `${req.headers?.["x-trace"] ?? ""}+step2`,
-              ...(activationToken ? { "x-activation": activationToken } : {}),
+              ...(activationToken ? { "x-proxy-token": activationToken } : {}),
             },
           }
         })
@@ -226,7 +226,7 @@ describe("httpRuntimePlugin waterfall pipeline, proxy & native transports, and f
           order.push(`res:activation:${resp.status}:${effectiveReq.headers?.["x-trace"]}`)
           if (resp.status === 401 || resp.status === 403) {
             const detail = await resp.text()
-            if (detail.includes("ACTIVATION_REQUIRED")) {
+            if (detail.includes("PROXY_AUTH_REQUIRED")) {
               activationToken = null
             }
           }
@@ -304,7 +304,7 @@ describe("httpRuntimePlugin waterfall pipeline, proxy & native transports, and f
       expect(typedErr.status).toBe(403)
       expect(activationToken).toBeNull()
       expect(typedErr.response.headers["x-transformed"]).toBe("yes")
-      expect(await typedErr.response.text()).toContain("ACTIVATION_REQUIRED")
+      expect(await typedErr.response.text()).toContain("PROXY_AUTH_REQUIRED")
       expect(order).toEqual([
         "req:ua",
         "req:activation",
@@ -319,7 +319,7 @@ describe("httpRuntimePlugin waterfall pipeline, proxy & native transports, and f
       expect(firstHeaders.get("x-proxy-target")).toBe("https://jwxt.ysu.edu.cn/jwapp/test")
       expect(firstHeaders.get("x-proxy-manual-redirect")).toBe("1")
       expect(firstHeaders.get("x-proxy-ua")).toBe("OrahakoCustom/3.0")
-      expect(firstHeaders.get("x-activation")).toBe("stale-token")
+      expect(firstHeaders.get("x-proxy-token")).toBe("stale-token")
 
       // Stop transformInterceptor and set valid token -> verify disposed listener no longer runs
       runtime.stop(transformInterceptor.manifest.id)
@@ -335,6 +335,81 @@ describe("httpRuntimePlugin waterfall pipeline, proxy & native transports, and f
       expect(okResp.headers["x-transformed"]).toBeUndefined()
       expect(await okResp.text()).toBe("upstream-ok")
       expect(order).toEqual(["req:ua", "req:activation", "res:activation:200:step1+step2"])
+    } finally {
+      runtime.dispose()
+    }
+  })
+
+  it("allows http/request interceptors to override proxyUrl per request", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => {
+      return new Response("custom-proxy-ok", {
+        status: 200,
+        headers: { "x-proxy-status": "200" },
+      })
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const runtime = new PluginRuntime()
+    let consumerHttp!: PluginHttpService
+
+    const customProxyPlugin = definePlugin({
+      manifest: {
+        id: "plugin.custom-proxy",
+        name: "Custom Proxy",
+        version: "1.0.0",
+        apiVersion: PLUGIN_API_VERSION,
+        kind: "feature",
+        entry: "index.js",
+      },
+      apply(ctx) {
+        ctx.on("http/request", (req) => ({
+          ...req,
+          proxyUrl: "https://my-worker.example.com/proxy",
+          proxyHeaders: {
+            ...req.proxyHeaders,
+            "x-proxy-token": "my-secret",
+          },
+        }))
+      },
+    })
+
+    const consumer = definePlugin({
+      manifest: {
+        id: "plugin.consumer",
+        name: "Consumer",
+        version: "1.0.0",
+        apiVersion: PLUGIN_API_VERSION,
+        kind: "feature",
+        entry: "index.js",
+        inject: ["http"],
+      },
+      inject: ["http"] as const,
+      apply(ctx) {
+        consumerHttp = ctx.http
+      },
+    })
+
+    try {
+      runtime.register(httpRuntimePlugin, "builtin")
+      runtime.register(customProxyPlugin, "builtin")
+      runtime.register(consumer, "builtin")
+      await runtime.startAndWait(httpRuntimePlugin.manifest.id)
+      await runtime.startAndWait(customProxyPlugin.manifest.id)
+      await runtime.startAndWait(consumer.manifest.id)
+
+      const resp = await consumerHttp.send({
+        method: "GET",
+        url: "https://jwxt.ysu.edu.cn/test",
+        redirect: "manual",
+      })
+      expect(resp.status).toBe(200)
+      expect(await resp.text()).toBe("custom-proxy-ok")
+
+      const [calledUrl, calledInit] = fetchMock.mock.calls[0]!
+      expect(String(calledUrl)).toBe(
+        "https://my-worker.example.com/proxy?url=https%3A%2F%2Fjwxt.ysu.edu.cn%2Ftest"
+      )
+      expect(new Headers(calledInit?.headers).get("x-proxy-token")).toBe("my-secret")
     } finally {
       runtime.dispose()
     }

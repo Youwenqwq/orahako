@@ -42,6 +42,7 @@ import type { OnboardingDictionary, OnboardingStoreInstance } from "./store"
 
 export const onboardingWizardChildren = {
   "onboarding.school.footer": { kind: "list" },
+  "onboarding.step": { kind: "keyed" },
 } as const
 
 export const ONBOARDING_COMPLETING_EVENT = "orahako:onboarding-completing"
@@ -442,6 +443,7 @@ export interface OnboardingWizardInject {
     readonly schoolsLoading: ObservableSource<boolean>
     readonly schoolsError: ObservableSource<string | null>
     readonly preview: ObservableSource<boolean>
+    readonly extraSteps: ObservableSource<readonly string[]>
   }
   readonly retrySchoolDiscovery: () => void
   readonly exitPreview?: () => void
@@ -479,15 +481,14 @@ export const OnboardingWizard: SlotComponent<OnboardingWizardProps> = (props) =>
   const schoolsLoading = props.useSchoolsLoading()
   const schoolsError = props.useSchoolsError()
   const preview = props.usePreview()
+  const extraSteps = props.useExtraSteps()
   const retrySchoolDiscovery = props.retrySchoolDiscovery
 
   const completed = useStore((state) => state.completed)
   const storedSchoolId = useStore((state) => state.selectedSchoolId)
   const skipSideloadWarning = useStore((state) => state.skipSideloadWarning)
 
-  const [step, setStep] = useState<"welcome" | "agreement" | "market" | "school" | "permissions">(
-    "welcome"
-  )
+  const [step, setStep] = useState<string>("welcome")
   const [analyticsEnabled, setAnalyticsEnabled] = useState(true)
   const [selectedSchoolId, setSelectedSchoolId] = useState(
     () => storedSchoolId ?? schools[0]?.id ?? ""
@@ -588,9 +589,14 @@ export const OnboardingWizard: SlotComponent<OnboardingWizardProps> = (props) =>
     preview || exiting || (hydrated && !completed && !dismissed && !session.isAuthenticated)
   const schoolLocked = !preview && storedSchoolId !== null
   const showMarketStep = props.hasMarket?.() ?? false
-  const activeStep: "welcome" | "agreement" | "market" | "school" | "permissions" = schoolLocked
-    ? "permissions"
-    : step
+  const flowSteps: readonly string[] = [
+    "agreement",
+    ...extraSteps,
+    ...(showMarketStep ? ["market"] : []),
+    "school",
+    "permissions",
+  ]
+  const activeStep: string = schoolLocked ? "permissions" : step
   const onPermissionsStep = visible && activeStep === "permissions"
   const native = isNative()
   const showAnalyticsOption = props.hasAnalytics?.() ?? false
@@ -678,31 +684,33 @@ export const OnboardingWizard: SlotComponent<OnboardingWizardProps> = (props) =>
 
   // A persisted school choice means the user already confirmed it; never unlock it again.
   const activeSchoolId = selectedSchoolId || schools[0]?.id || ""
-  const totalSteps = showMarketStep ? 4 : 3
-  const currentStepNumber =
-    activeStep === "agreement"
-      ? 1
-      : activeStep === "market"
-        ? 2
-        : activeStep === "school"
-          ? showMarketStep
-            ? 3
-            : 2
-          : totalSteps
+  const totalSteps = flowSteps.length
+  const stepIndex = flowSteps.indexOf(activeStep)
+  const currentStepNumber = stepIndex >= 0 ? stepIndex + 1 : totalSteps
   const progressPercent = (currentStepNumber / totalSteps) * 100
+
+  function advanceFrom(current: string) {
+    const idx = flowSteps.indexOf(current)
+    const nextStep = idx >= 0 ? flowSteps[idx + 1] : undefined
+    if (nextStep) {
+      setStep(nextStep)
+    } else {
+      finish()
+    }
+  }
 
   function acceptTermsAndContinue() {
     if (!preview && showAnalyticsOption) {
       props.setAnalyticsConsent?.(analyticsEnabled)
     }
-    setStep(showMarketStep ? "market" : "school")
+    advanceFrom("agreement")
   }
 
   function chooseMarketAndContinue(enabled: boolean) {
     if (!preview) {
       props.setMarketEnabled?.(enabled)
     }
-    setStep("school")
+    advanceFrom("market")
   }
 
   const canImportPlugin = (props.canImportPlugin?.() ?? false) && Boolean(props.importCustomPlugin)
@@ -1015,6 +1023,18 @@ export const OnboardingWizard: SlotComponent<OnboardingWizardProps> = (props) =>
                     className="size-4 transition-transform duration-200 group-hover:translate-x-1"
                   />
                 </Button>
+              </section>
+            ) : extraSteps.includes(activeStep) ? (
+              <section key={activeStep} data-onboarding-step={activeStep}>
+                {renderSlot(
+                  "onboarding.step",
+                  {
+                    preview,
+                    next: () => advanceFrom(activeStep),
+                    skip: () => advanceFrom(activeStep),
+                  },
+                  { key: activeStep }
+                )}
               </section>
             ) : activeStep === "market" ? (
               <section key="market" data-onboarding-step="market">
