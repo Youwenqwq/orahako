@@ -45,6 +45,7 @@ import {
 import {
   DEFAULT_SCHEDULE_EDITOR_STATE,
   SCHEDULE_DAYS,
+  ScheduleArmedEmptyCellOverlay,
   ScheduleCourseAdjustedIndicator,
   ScheduleDayAdjustedIndicator,
   ScheduleDayHandle,
@@ -54,6 +55,8 @@ import {
   SchedulePatchedLabel,
   computeScheduleGridRows,
   courseHasScheduleTrace,
+  isSameScheduleEmptyCell,
+  useArmedEmptyCell,
   type ScheduleEditorState,
   type ScheduleEmptyCellTarget,
   type ScheduleLabels,
@@ -137,6 +140,12 @@ export function ScheduleMobile({
 }: ScheduleMobileProps) {
   const [overlapDrawer, setOverlapDrawer] = useState<OverlapState>(null)
   const [examDrawer, setExamDrawer] = useState<ExamBlock | null>(null)
+  const safeWeek = selectedWeek >= 1 ? selectedWeek : 1
+  const { armedCell, clearArmedCell, handleEmptyCellPress } = useArmedEmptyCell({
+    enabled: !editor.editing,
+    selectedWeek: safeWeek,
+    onConfirm: onEmptyCellTap,
+  })
 
   const viewportRef = useRef<HTMLDivElement>(null)
   const trackRef = useRef<HTMLDivElement>(null)
@@ -148,7 +157,6 @@ export function ScheduleMobile({
   const lastDragEndRef = useRef(0)
   const settleTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
-  const safeWeek = selectedWeek >= 1 ? selectedWeek : 1
   const panelWeeks = useMemo(() => [safeWeek - 1, safeWeek, safeWeek + 1], [safeWeek])
 
   useEffect(() => () => clearTimeout(settleTimerRef.current), [])
@@ -262,6 +270,7 @@ export function ScheduleMobile({
         return
       }
       g.dragging = true
+      clearArmedCell()
       track.style.transition = "none"
     }
     const offset = safeWeek <= 1 && dx > 0 ? dx * 0.35 : dx
@@ -368,7 +377,8 @@ export function ScheduleMobile({
                 onOverlapPress={handleOverlapPress}
                 onExamPress={handleExamPress}
                 onEntryPress={onEntryTap}
-                onEmptyCellPress={onEmptyCellTap}
+                armedCell={week === safeWeek ? armedCell : null}
+                onEmptyCellPress={handleEmptyCellPress}
               />
             </div>
           ))}
@@ -480,6 +490,7 @@ interface WeekGridProps {
   onOverlapPress: (day: number, section: number, courses: Course[]) => void
   onExamPress: (block: ExamBlock) => void
   onEntryPress?: (entry: ScheduleEntry) => void
+  armedCell?: ScheduleEmptyCellTarget | null
   onEmptyCellPress?: (cell: ScheduleEmptyCellTarget) => void
 }
 
@@ -526,6 +537,7 @@ const WeekGrid = memo(function WeekGrid({
   onOverlapPress,
   onExamPress,
   onEntryPress,
+  armedCell,
   onEmptyCellPress,
 }: WeekGridProps) {
   const weekIsoDates = useMemo(
@@ -741,30 +753,39 @@ const WeekGrid = memo(function WeekGrid({
         return periods.map((p) => {
           const row = sectionToRow.get(p.section)
           if (!row) return null
+          const cell: ScheduleEmptyCellTarget = {
+            week,
+            day: d,
+            section: p.section,
+            ...(cellDate ? { date: cellDate } : {}),
+          }
+          const interactive = Boolean(onEmptyCellPress && !editor.editing)
+          const isArmed = interactive && isSameScheduleEmptyCell(armedCell ?? null, cell)
           return (
             <div
               key={`cell-${d}-${p.section}`}
               data-schedule-date={cellDate}
               data-schedule-section={p.section}
-              onClick={
-                onEmptyCellPress && !editor.editing
-                  ? () =>
-                      onEmptyCellPress({
-                        week,
-                        day: d,
-                        section: p.section,
-                        ...(cellDate ? { date: cellDate } : {}),
-                      })
-                  : undefined
-              }
+              data-schedule-empty-cell={interactive ? "" : undefined}
+              onClick={interactive ? () => onEmptyCellPress?.(cell) : undefined}
               className={cn(
+                "relative",
                 row < totalRows && "border-b border-b-border/40",
                 d < 7 && "border-r border-r-border/25",
                 isCurrentWeek && d === currentWeekday && "bg-primary/[0.04]",
-                onEmptyCellPress && !editor.editing && "cursor-pointer active:bg-accent/40"
+                interactive && !isArmed && "cursor-pointer active:bg-accent/40"
               )}
               style={{ gridRow: row, gridColumn: d + 1 }}
-            />
+            >
+              {isArmed && onEmptyCellPress && (
+                <ScheduleArmedEmptyCellOverlay
+                  label={labels.addToCell}
+                  compact={compact}
+                  roundedClass="rounded-lg"
+                  onConfirm={() => onEmptyCellPress(cell)}
+                />
+              )}
+            </div>
           )
         })
       })}

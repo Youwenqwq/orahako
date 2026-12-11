@@ -1111,6 +1111,7 @@ export function buildScheduleLabels(t: Translator<ScheduleDictionary>): Schedule
     examLocation: t("schedule.examLocation"),
     examSeat: t("schedule.examSeat"),
     closeDialog: t("closeDialog"),
+    addToCell: t("scheduleCustom.createTitle"),
     editor: {
       adjustmentMark: t("scheduleEditor.adjustmentMark"),
       dayAdjusted: t("scheduleEditor.dayAdjusted"),

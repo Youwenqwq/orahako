@@ -1,6 +1,7 @@
+import { useCallback, useEffect, useState } from "react"
 import type { AcademicScheduleRules, ClassPeriod, Course } from "@orahako/academic-sdk"
 import { Badge, cn } from "@orahako/ui-primitives"
-import { GripVertical, History } from "lucide-react"
+import { GripVertical, History, Plus } from "lucide-react"
 
 import {
   scheduleDate,
@@ -58,6 +59,7 @@ export interface ScheduleLabels {
   examLocation: string
   examSeat: string
   closeDialog?: string
+  addToCell?: string
   editor?: ScheduleEditorLabels
 }
 
@@ -359,4 +361,99 @@ export function ScheduleGridTraces({
       </div>
     )
   })
+}
+
+export function isSameScheduleEmptyCell(
+  a: ScheduleEmptyCellTarget | null,
+  b: ScheduleEmptyCellTarget | null
+): boolean {
+  return !!a && !!b && a.week === b.week && a.day === b.day && a.section === b.section
+}
+
+export function useArmedEmptyCell({
+  enabled,
+  selectedWeek,
+  onConfirm,
+}: {
+  enabled: boolean
+  selectedWeek: number
+  onConfirm?: (cell: ScheduleEmptyCellTarget) => void
+}) {
+  const [armedCell, setArmedCell] = useState<ScheduleEmptyCellTarget | null>(null)
+  const activeArmedCell = enabled && armedCell && armedCell.week === selectedWeek ? armedCell : null
+
+  const clearArmedCell = useCallback(() => {
+    setArmedCell(null)
+  }, [])
+
+  useEffect(() => {
+    if (!activeArmedCell) return
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        event.target instanceof Element &&
+        event.target.closest("[data-schedule-armed-cell], [data-schedule-empty-cell]")
+      ) {
+        return
+      }
+      setArmedCell(null)
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setArmedCell(null)
+    }
+    document.addEventListener("pointerdown", handlePointerDown, true)
+    document.addEventListener("keydown", handleKeyDown)
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown, true)
+      document.removeEventListener("keydown", handleKeyDown)
+    }
+  }, [activeArmedCell])
+
+  const handleEmptyCellPress = useCallback(
+    (cell: ScheduleEmptyCellTarget) => {
+      if (!enabled || !onConfirm) return
+      if (isSameScheduleEmptyCell(activeArmedCell, cell)) {
+        setArmedCell(null)
+        onConfirm(cell)
+        return
+      }
+      setArmedCell(cell)
+    },
+    [activeArmedCell, enabled, onConfirm]
+  )
+
+  return {
+    armedCell: activeArmedCell,
+    clearArmedCell,
+    handleEmptyCellPress: enabled && onConfirm ? handleEmptyCellPress : undefined,
+  }
+}
+
+export function ScheduleArmedEmptyCellOverlay({
+  label,
+  compact = false,
+  roundedClass = "rounded-lg",
+  onConfirm,
+}: {
+  label?: string
+  compact?: boolean
+  roundedClass?: string
+  onConfirm: () => void
+}) {
+  return (
+    <button
+      type="button"
+      data-schedule-armed-cell=""
+      aria-label={label}
+      onClick={(event) => {
+        event.stopPropagation()
+        onConfirm()
+      }}
+      className={cn(
+        "absolute inset-0.5 z-[5] flex animate-in cursor-pointer items-center justify-center bg-primary/10 text-primary/85 ring-1 ring-primary/30 transition-[background-color,transform,opacity] duration-150 zoom-in-95 fade-in ring-inset hover:bg-primary/15 focus-visible:outline-2 focus-visible:outline-ring active:scale-95 active:bg-primary/20 dark:bg-primary/14 dark:text-primary/90 dark:ring-primary/35 dark:hover:bg-primary/20",
+        roundedClass
+      )}
+    >
+      <Plus className={compact ? "size-3.5" : "size-4"} strokeWidth={2.25} />
+    </button>
+  )
 }

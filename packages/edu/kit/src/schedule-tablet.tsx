@@ -44,6 +44,7 @@ import {
 import {
   DEFAULT_SCHEDULE_EDITOR_STATE,
   SCHEDULE_DAYS,
+  ScheduleArmedEmptyCellOverlay,
   ScheduleCourseAdjustedIndicator,
   ScheduleDayAdjustedIndicator,
   ScheduleDayHandle,
@@ -53,6 +54,8 @@ import {
   SchedulePatchedLabel,
   computeScheduleGridRows,
   courseHasScheduleTrace,
+  isSameScheduleEmptyCell,
+  useArmedEmptyCell,
   type ScheduleEditorState,
   type ScheduleEmptyCellTarget,
   type ScheduleLabels,
@@ -142,6 +145,11 @@ export function ScheduleTablet({
     courses: Course[]
   } | null>(null)
   const [examDialog, setExamDialog] = useState<ExamBlock | null>(null)
+  const { armedCell, handleEmptyCellPress } = useArmedEmptyCell({
+    enabled: !editor.editing,
+    selectedWeek,
+    onConfirm: onEmptyCellTap,
+  })
 
   const isCurrentWeek = currentWeek?.week === selectedWeek
   const timeMap = useMemo(() => buildSectionTimeMap(periods), [periods])
@@ -310,30 +318,37 @@ export function ScheduleTablet({
             return periods.map((p) => {
               const row = sectionToRow.get(p.section)
               if (!row) return null
+              const cell: ScheduleEmptyCellTarget = {
+                week: selectedWeek,
+                day: d,
+                section: p.section,
+                ...(cellDate ? { date: cellDate } : {}),
+              }
+              const interactive = Boolean(handleEmptyCellPress && !editor.editing)
+              const isArmed = interactive && isSameScheduleEmptyCell(armedCell, cell)
               return (
                 <div
                   key={`cell-${d}-${p.section}`}
                   data-schedule-date={cellDate}
                   data-schedule-section={p.section}
-                  onClick={
-                    onEmptyCellTap && !editor.editing
-                      ? () =>
-                          onEmptyCellTap({
-                            week: selectedWeek,
-                            day: d,
-                            section: p.section,
-                            ...(cellDate ? { date: cellDate } : {}),
-                          })
-                      : undefined
-                  }
+                  data-schedule-empty-cell={interactive ? "" : undefined}
+                  onClick={interactive ? () => handleEmptyCellPress?.(cell) : undefined}
                   className={cn(
-                    "border-b border-border",
+                    "relative border-b border-border",
                     d < 7 && "border-r",
                     isCurrentWeek && d === currentWeekday && "bg-primary/5",
-                    onEmptyCellTap && !editor.editing && "cursor-pointer hover:bg-accent/30"
+                    interactive && !isArmed && "cursor-pointer hover:bg-accent/30"
                   )}
                   style={{ gridRow: row, gridColumn: d + 1 }}
-                />
+                >
+                  {isArmed && handleEmptyCellPress && (
+                    <ScheduleArmedEmptyCellOverlay
+                      label={labels.addToCell}
+                      roundedClass="rounded-md"
+                      onConfirm={() => handleEmptyCellPress(cell)}
+                    />
+                  )}
+                </div>
               )
             })
           })}
