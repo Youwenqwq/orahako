@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process"
+import { promisify } from "node:util"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -15,12 +17,14 @@ afterEach(async () => {
     created.splice(0).map((directory) => rm(directory, { recursive: true, force: true }))
   )
 })
+const execFileAsync = promisify(execFile)
 
 /** Build a throwaway plugin directory and return its unpacked ZIP contents. */
 async function packFixture(
   manifest: Partial<PluginManifest>,
   sources: Record<string, string>,
-  options: Omit<PackPluginOptions, "hostRoot"> = {}
+  options: Omit<PackPluginOptions, "hostRoot"> = {},
+  gitIgnored = false
 ) {
   const directory = await mkdtemp(path.join(tmpdir(), "orahako-plugin-"))
   created.push(directory)
@@ -38,6 +42,10 @@ async function packFixture(
     const target = path.join(directory, relative)
     await mkdir(path.dirname(target), { recursive: true })
     await writeFile(target, content)
+  }
+  if (gitIgnored) {
+    await execFileAsync("git", ["init", "--quiet"], { cwd: directory })
+    await writeFile(path.join(directory, ".gitignore"), "src/\n")
   }
 
   const packed = await packPlugin(directory, path.join(directory, "plugin.zip"), options)
@@ -198,6 +206,28 @@ describe("plugin packaging styles", () => {
 
     expect(manifest.styles).toEqual([PLUGIN_TAILWIND_STYLESHEET])
     expect(read(PLUGIN_TAILWIND_STYLESHEET)).toContain("letter-spacing: 0.31em")
+  })
+
+  it("scans Git-ignored sources in external plugin repositories without scanning node_modules or dist", async () => {
+    const { manifest, read } = await packFixture(
+      {},
+      {
+        "src/index.tsx":
+          'import { nested } from "./generated/view"\nexport const badge = `tracking-[0.31em] ${nested}`\nexport default null',
+        "src/generated/view.tsx": 'export const nested = "tracking-[0.42em]"',
+        "node_modules/ignored-pkg/index.js": 'export const unused = "tracking-[0.99em]"',
+        "dist/stale.js": 'export const stale = "tracking-[0.88em]"',
+      },
+      {},
+      true
+    )
+
+    expect(manifest.styles).toEqual([PLUGIN_TAILWIND_STYLESHEET])
+    const css = read(PLUGIN_TAILWIND_STYLESHEET)
+    expect(css).toContain("letter-spacing: 0.31em")
+    expect(css).toContain("letter-spacing: 0.42em")
+    expect(css).not.toContain("0.99em")
+    expect(css).not.toContain("0.88em")
   })
 
   it("leaves the manifest untouched when a plugin uses no utilities", async () => {

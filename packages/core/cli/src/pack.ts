@@ -286,7 +286,11 @@ export async function packPlugin(
     options.strict === true
   )
 
-  const utilities = await buildPluginUtilities(directory, options.hostRoot)
+  const utilities = await buildPluginUtilities(
+    directory,
+    Object.keys(metafile.inputs),
+    options.hostRoot
+  )
   const styles = [...(manifest.styles ?? [])]
   if (utilities) {
     const built = files[PLUGIN_TAILWIND_STYLESHEET]
@@ -325,6 +329,26 @@ export async function packPlugin(
   }
 }
 
+function resolveExplicitTailwindSources(directory: string, inputFiles: Iterable<string>): string[] {
+  const sources: string[] = []
+  for (const relative of inputFiles) {
+    const normalized = relative.replaceAll("\\", "/")
+    if (
+      normalized.startsWith("node_modules/") ||
+      normalized.includes("/node_modules/") ||
+      normalized.startsWith("dist/") ||
+      normalized.includes("/dist/")
+    ) {
+      continue
+    }
+    if (!/\.(?:[cm]?[jt]sx?|html)$/i.test(normalized)) continue
+    if (!existsSync(path.resolve(directory, relative))) continue
+    const sourcePath = normalized.startsWith(".") ? normalized : `./${normalized}`
+    sources.push(`@source ${JSON.stringify(sourcePath)};`)
+  }
+  return sources
+}
+
 /**
  * Compile the Tailwind classes used by a plugin's own sources.
  *
@@ -333,13 +357,18 @@ export async function packPlugin(
  * resolves through the host design tokens in `app/globals.css`, so colors,
  * radii and the light/dark themes stay aligned with the host.
  */
-async function buildPluginUtilities(directory: string, hostRoot?: string): Promise<string> {
+async function buildPluginUtilities(
+  directory: string,
+  bundledInputs: Iterable<string>,
+  hostRoot?: string
+): Promise<string> {
   const [defaultTheme, animations, hostTokens, hostSelectors] = await Promise.all([
     readFile(TAILWIND_THEME, "utf8"),
     readFile(TAILWIND_ANIMATIONS, "utf8"),
     resolveHostThemeBlock(hostRoot),
     resolveHostUtilitySelectors(hostRoot),
   ])
+  const explicitSources = resolveExplicitTailwindSources(directory, bundledInputs)
   const input = [
     "@layer theme, base, components, utilities;",
     animations,
@@ -348,6 +377,9 @@ async function buildPluginUtilities(directory: string, hostRoot?: string): Promi
     "@custom-variant dark (&:is(.dark *));",
     '@source not "./node_modules";',
     '@source not "./dist";',
+    // Explicitly list esbuild-bundled source files so Tailwind Oxide scans them
+    // even when they live under a Git-ignored directory or outside the host repo.
+    ...explicitSources,
     hostTokens,
   ].join("\n")
 
