@@ -43,12 +43,24 @@ interface MutableTask extends NetworkTaskSpec {
   startedAt: number
 }
 
+function normalizeTargetKey(method: HttpMethod, url: string): string {
+  try {
+    const parsed = new URL(url)
+    parsed.hash = ""
+    return `${method} ${parsed.toString()}`
+  } catch {
+    const hashIndex = url.indexOf("#")
+    return `${method} ${hashIndex === -1 ? url : url.slice(0, hashIndex)}`
+  }
+}
+
 interface MutableSession {
   startedAt: number
   endedAt: number
   count: number
   failed: number
   groups: Map<string, MutableGroup>
+  targetOutcomes: Map<string, NetworkActivityOutcome>
   lastEndedAt: number
 }
 
@@ -254,6 +266,7 @@ export class HttpActivityRecorder implements PluginHttpActivityService {
       const currentSession = this.ensureSession(startedAt)
       const category = this.classifyRequest(url)
       const label = this.resolveLabel(url)
+      const targetKey = normalizeTargetKey(method, url)
       const groupKey = label ?? `category:${category}`
       if (!currentSession.groups.has(groupKey)) {
         currentSession.groups.set(groupKey, { startedAt, endedAt: startedAt, category, label })
@@ -291,6 +304,7 @@ export class HttpActivityRecorder implements PluginHttpActivityService {
           group.endedAt = endedAt
           current.count += 1
           if (outcome !== "ok") current.failed += 1
+          current.targetOutcomes.set(targetKey, outcome)
           current.lastEndedAt = endedAt
           current.endedAt = endedAt
           const record: NetworkActivityRecord = {
@@ -365,6 +379,7 @@ export class HttpActivityRecorder implements PluginHttpActivityService {
       count: 0,
       failed: 0,
       groups: new Map(),
+      targetOutcomes: new Map(),
       lastEndedAt: now,
     }
   }
@@ -444,12 +459,17 @@ export class HttpActivityRecorder implements PluginHttpActivityService {
         slowestMs = duration
       }
     }
+    let unresolvedFailed = 0
+    for (const outcome of current.targetOutcomes.values()) {
+      if (outcome === "error") unresolvedFailed += 1
+    }
     return {
       startedAt: current.startedAt,
       endedAt: current.endedAt,
       totalMs: Math.max(0, current.endedAt - current.startedAt),
       count: current.count,
       failed: current.failed,
+      unresolvedFailed,
       slowestCategory: slowestGroup?.category ?? null,
       ...(slowestGroup?.label !== undefined ? { slowestLabel: slowestGroup.label } : {}),
       slowestMs,

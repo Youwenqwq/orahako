@@ -5,9 +5,10 @@ export type RefreshableQueryService = Pick<QueryService, "invalidate" | "activit
 const DEFAULT_TIMEOUT_MS = 15_000
 
 /**
- * Invalidates every active query and resolves once the activity source reports
- * no in-flight refreshes or stale snapshots. Used by pull-to-refresh surfaces so
- * the spinner lives for the whole refresh cycle.
+ * Invalidates every active query and resolves once no active queries remain
+ * loading or refreshing. Used by pull-to-refresh surfaces so the spinner lives
+ * for the whole refresh cycle without hanging on stale fallback snapshots left
+ * behind by failed fetches.
  */
 export async function refreshActiveQueries(
   query: RefreshableQueryService,
@@ -32,11 +33,7 @@ export async function refreshActiveQueries(
   }
   const check = (): void => {
     const activity = query.activity.getSnapshot()
-    if (
-      activity.loadingCount === 0 &&
-      activity.refreshingCount === 0 &&
-      activity.staleCount === 0
-    ) {
+    if (activity.loadingCount === 0 && activity.refreshingCount === 0) {
       finish()
     }
   }

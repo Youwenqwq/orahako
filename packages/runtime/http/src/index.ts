@@ -148,7 +148,7 @@ export class StatelessHttpService
           if (finalResponse.proxyError) {
             throw new ProxyTransportError(finalResponse)
           }
-          finish("ok")
+          finish(finalResponse.status >= 400 ? "error" : "ok")
           return finalResponse
         } catch (error) {
           finish(isAbortError(error) ? "aborted" : "error")

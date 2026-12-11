@@ -888,17 +888,31 @@ describe("httpRuntimePlugin waterfall pipeline, proxy & native transports, and f
     expect(recorder.getSnapshot().session).toMatchObject({
       count: 2,
       failed: 1,
+      unresolvedFailed: 1,
       totalMs: 2_200,
     })
 
+    // Retrying the same target and succeeding clears unresolvedFailed while keeping historical failed count
+    clock = 2_350
+    const finish2Retry = recorder.beginRequest("https://example.com/data", "GET")
+    clock = 2_400
+    finish2Retry("ok")
+    expect(recorder.getSnapshot().session).toMatchObject({
+      count: 3,
+      failed: 1,
+      unresolvedFailed: 0,
+      totalMs: 2_300,
+    })
+
     // Beyond 2000ms idle window -> starts fresh burst session
-    clock = 4_301
+    clock = 4_401
     const finish3 = recorder.beginRequest("https://example.com/fresh", "GET")
-    clock = 4_321
+    clock = 4_421
     finish3("ok")
     expect(recorder.getSnapshot().session).toMatchObject({
       count: 1,
       failed: 0,
+      unresolvedFailed: 0,
       totalMs: 20,
     })
     expect(recorder.getSnapshot().history).toHaveLength(1)
@@ -1615,6 +1629,82 @@ describe("httpRuntimePlugin waterfall pipeline, proxy & native transports, and f
       })
       expect(recovered.status).toBe(200)
       expect(await recovered.text()).toBe("recovered-ok")
+    } finally {
+      runtime.dispose()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("records HTTP 4xx/5xx responses as activity errors and clears unresolvedFailed on successful retry", async () => {
+    const fetchSpy = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response("bad request", {
+          status: 200,
+          headers: { "x-proxy-status": "400" },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response("ok", {
+          status: 200,
+          headers: { "x-proxy-status": "200" },
+        })
+      )
+    vi.stubGlobal("fetch", fetchSpy)
+
+    const runtime = new PluginRuntime()
+    let consumerHttp!: PluginHttpService
+    const consumer = definePlugin({
+      manifest: {
+        id: "test.http-status-activity",
+        name: "HTTP Status Activity",
+        version: "1.0.0",
+        apiVersion: PLUGIN_API_VERSION,
+        kind: "feature",
+        entry: "index.js",
+        inject: ["http"],
+      },
+      inject: ["http"] as const,
+      apply(ctx) {
+        consumerHttp = ctx.http
+      },
+    })
+
+    try {
+      runtime.register(httpRuntimePlugin, "builtin", { proxyPath: "/api/proxy" })
+      runtime.register(consumer, "builtin")
+      await runtime.startAndWait(httpRuntimePlugin.manifest.id)
+      await runtime.startAndWait(consumer.manifest.id)
+
+      const failedResp = await consumerHttp.send({
+        method: "POST",
+        url: "https://jwxt.ysu.edu.cn/jwapp/sys/wdkb/modules/xskcb/xskcb.do",
+        redirect: "manual",
+      })
+      expect(failedResp.status).toBe(400)
+      expect(consumerHttp.activity.getSnapshot().history.at(-1)).toMatchObject({
+        outcome: "error",
+      })
+      expect(consumerHttp.activity.getSnapshot().session).toMatchObject({
+        count: 1,
+        failed: 1,
+        unresolvedFailed: 1,
+      })
+
+      const retryResp = await consumerHttp.send({
+        method: "POST",
+        url: "https://jwxt.ysu.edu.cn/jwapp/sys/wdkb/modules/xskcb/xskcb.do",
+        redirect: "manual",
+      })
+      expect(retryResp.status).toBe(200)
+      expect(consumerHttp.activity.getSnapshot().history.at(-1)).toMatchObject({
+        outcome: "ok",
+      })
+      expect(consumerHttp.activity.getSnapshot().session).toMatchObject({
+        count: 2,
+        failed: 1,
+        unresolvedFailed: 0,
+      })
     } finally {
       runtime.dispose()
       vi.unstubAllGlobals()

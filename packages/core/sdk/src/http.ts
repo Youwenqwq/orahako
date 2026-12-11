@@ -131,6 +131,12 @@ export interface NetworkActivitySession {
   readonly totalMs: number
   readonly count: number
   readonly failed: number
+  /**
+   * Count of distinct request targets whose latest settled attempt in this
+   * session ended with `"error"`. A failed request followed by a successful
+   * retry to the same target clears its entry and does not count as unresolved.
+   */
+  readonly unresolvedFailed: number
   readonly slowestCategory: NetworkActivityCategory | null
   readonly slowestLabel?: string
   readonly slowestMs: number

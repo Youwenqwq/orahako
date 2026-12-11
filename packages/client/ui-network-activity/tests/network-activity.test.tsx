@@ -455,6 +455,7 @@ describe("@orahako/ui-network-activity", () => {
 
       // Compact mode shows a brief checkmark animation when requests complete cleanly, then hides
       await act(async () => {
+        vi.advanceTimersByTime(2_500)
         sharedStore.actions.setDensity("compact")
       })
       let finishCompact!: (outcome?: "ok" | "error" | "aborted") => void
@@ -466,9 +467,65 @@ describe("@orahako/ui-network-activity", () => {
       await act(async () => {
         finishCompact("ok")
       })
-      expect(dom.container.toHtml()).toContain("data-network-compact-done")
+      expect(dom.container.toHtml()).toContain('data-network-compact-done="ok"')
       await act(async () => {
         vi.advanceTimersByTime(1_000)
+      })
+      expect(dom.container.toHtml()).not.toContain("data-network-compact-done")
+
+      // Compact mode shows a brief circle-exclamation when a request fails without recovering
+      await act(async () => {
+        vi.advanceTimersByTime(2_500)
+        finishCompact = http.activity.beginRequest("https://jwxt.ysu.edu.cn/grades", "GET")
+      })
+      await act(async () => {
+        finishCompact("error")
+      })
+      expect(dom.container.toHtml()).toContain('data-network-compact-done="error"')
+      expect(dom.container.toHtml()).toContain("data-network-compact-done-dot")
+      await act(async () => {
+        vi.advanceTimersByTime(1_500)
+      })
+      expect(dom.container.toHtml()).not.toContain("data-network-compact-done")
+
+      // A failed request followed by a successful retry to the same target shows the checkmark, not error
+      let finishRetry1!: (outcome?: "ok" | "error" | "aborted") => void
+      let finishRetry2!: (outcome?: "ok" | "error" | "aborted") => void
+      await act(async () => {
+        vi.advanceTimersByTime(2_500)
+        finishRetry1 = http.activity.beginRequest("https://jwxt.ysu.edu.cn/grades", "POST")
+      })
+      await act(async () => {
+        finishRetry2 = http.activity.beginRequest("https://jwxt.ysu.edu.cn/grades", "POST")
+        finishRetry1("error")
+      })
+      await act(async () => {
+        finishRetry2("ok")
+      })
+      expect(dom.container.toHtml()).toContain('data-network-compact-done="ok"')
+      expect(dom.container.toHtml()).not.toContain('data-network-compact-done-dot=""')
+      await act(async () => {
+        vi.advanceTimersByTime(1_000)
+      })
+      expect(dom.container.toHtml()).not.toContain("data-network-compact-done")
+
+      // Parallel burst where one request fails and another succeeds still surfaces the error exclamation
+      let finishFailA!: (outcome?: "ok" | "error" | "aborted") => void
+      let finishOkB!: (outcome?: "ok" | "error" | "aborted") => void
+      await act(async () => {
+        vi.advanceTimersByTime(2_500)
+        finishFailA = http.activity.beginRequest("https://jwxt.ysu.edu.cn/grades", "POST")
+        finishOkB = http.activity.beginRequest("https://jwxt.ysu.edu.cn/schedule", "POST")
+      })
+      await act(async () => {
+        finishFailA("error")
+      })
+      await act(async () => {
+        finishOkB("ok")
+      })
+      expect(dom.container.toHtml()).toContain('data-network-compact-done="error"')
+      await act(async () => {
+        vi.advanceTimersByTime(2_500)
       })
       expect(dom.container.toHtml()).not.toContain("data-network-compact-done")
 

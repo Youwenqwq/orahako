@@ -1540,4 +1540,162 @@ describe("YSU SchoolProvider lifecycle, concurrency, relogin, and session expiry
 
     expect(lesson.lessonId).toBe("L-2026")
   })
+
+  it("reauthorizes JWXT once when EMAP returns HTTP 400 on a stale session and recovers on retry", async () => {
+    const staleJwxtSession = JSON.stringify({
+      cookies: [
+        {
+          name: "MOD_AUTH_CAS",
+          value: "MOD_AUTH_STALE",
+          domain: "jwxt.ysu.edu.cn",
+          path: "/",
+        },
+      ],
+    })
+
+    let authorizeCount = 0
+    let weuCount = 0
+    let scheduleAttempts = 0
+
+    const jwxtBase = YSU_CONFIG.jwxt.jwxtBaseUrl
+    const jwxtPortalUrl = `${jwxtBase}${YSU_CONFIG.jwxt.portalPath}`
+    const fetchWithJar: JarFetch = async (jar, request) => {
+      if (request.url.startsWith(`${YSU_CONFIG.cas.cerBaseUrl}/authserver/login?service=`)) {
+        authorizeCount += 1
+        await jar.setCookie("MOD_AUTH_CAS=MOD_AUTH_FRESH; Path=/", jwxtBase)
+        return textResponse(jwxtPortalUrl, "<html>portal</html>")
+      }
+      if (request.url.startsWith(`${jwxtBase}${YSU_CONFIG.jwxt.appShowPath}`)) {
+        weuCount += 1
+        await jar.setCookie(`_WEU=WEU_${weuCount}; Path=/`, request.url)
+        return textResponse(request.url, "<html>app</html>")
+      }
+      if (request.url.includes(YSU_CONFIG.jwxt.apiPaths.wdkb!)) {
+        scheduleAttempts += 1
+        const cookie = await jar.getCookieString(request.url)
+        if (cookie.includes("MOD_AUTH_STALE")) {
+          return textResponse(request.url, "Bad Request", 400)
+        }
+        expect(cookie).toContain("MOD_AUTH_FRESH")
+        return jsonResponse(request.url, {
+          code: "0",
+          datas: {
+            cxxszhxqkb: {
+              rows: [
+                {
+                  KCM: "操作系统",
+                  KCH: "CS301",
+                  SKJS: "张老师",
+                  JASMC: "东区101",
+                  SKXQ: "1",
+                  KSJC: "1",
+                  JSJC: "2",
+                  ZCMC: "1-16周",
+                },
+              ],
+            },
+          },
+        })
+      }
+      throw new Error(`Unexpected request: ${request.method} ${request.url}`)
+    }
+
+    const { ctx } = createTestContext({
+      initialState: {
+        credential: makeStoredCasJson(),
+        isAuthenticated: true,
+        artifacts: {
+          jwxtSession: staleJwxtSession,
+        },
+      },
+      fetchWithJar,
+    })
+
+    const provider = createYsuSchoolProvider({
+      session: ctx.session,
+      http: ctx.http,
+      storage: ctx.storage,
+      native: ctx.native,
+      i18n: ctx.i18n,
+      query: ctx.query,
+    })
+
+    await provider.initialize()
+    const courses = await provider.slices.timetable!.getSchedule({
+      semester: "2025-2026-2",
+      includeLabSchedule: false,
+    })
+
+    expect(authorizeCount).toBe(1)
+    expect(scheduleAttempts).toBe(2)
+    expect(courses).toHaveLength(1)
+    expect(courses[0]?.name).toBe("操作系统")
+  })
+
+  it("maps persistent HTTP 400 after JWXT reauthorization to BACKEND_PROTOCOL_ERROR without expiring session", async () => {
+    const staleJwxtSession = JSON.stringify({
+      cookies: [
+        {
+          name: "MOD_AUTH_CAS",
+          value: "MOD_AUTH_STALE",
+          domain: "jwxt.ysu.edu.cn",
+          path: "/",
+        },
+      ],
+    })
+
+    let authorizeCount = 0
+    let scheduleAttempts = 0
+
+    const jwxtBase = YSU_CONFIG.jwxt.jwxtBaseUrl
+    const jwxtPortalUrl = `${jwxtBase}${YSU_CONFIG.jwxt.portalPath}`
+    const fetchWithJar: JarFetch = async (jar, request) => {
+      if (request.url.startsWith(`${YSU_CONFIG.cas.cerBaseUrl}/authserver/login?service=`)) {
+        authorizeCount += 1
+        await jar.setCookie("MOD_AUTH_CAS=MOD_AUTH_FRESH; Path=/", jwxtBase)
+        return textResponse(jwxtPortalUrl, "<html>portal</html>")
+      }
+      if (request.url.startsWith(`${jwxtBase}${YSU_CONFIG.jwxt.appShowPath}`)) {
+        await jar.setCookie("_WEU=WEU_FRESH; Path=/", request.url)
+        return textResponse(request.url, "<html>app</html>")
+      }
+      if (request.url.includes(YSU_CONFIG.jwxt.apiPaths.wdkb!)) {
+        scheduleAttempts += 1
+        return textResponse(request.url, "Bad Request", 400)
+      }
+      throw new Error(`Unexpected request: ${request.method} ${request.url}`)
+    }
+
+    const { ctx } = createTestContext({
+      initialState: {
+        credential: makeStoredCasJson(),
+        isAuthenticated: true,
+        artifacts: {
+          jwxtSession: staleJwxtSession,
+        },
+      },
+      fetchWithJar,
+    })
+
+    const provider = createYsuSchoolProvider({
+      session: ctx.session,
+      http: ctx.http,
+      storage: ctx.storage,
+      native: ctx.native,
+      i18n: ctx.i18n,
+      query: ctx.query,
+    })
+
+    await provider.initialize()
+    await expect(
+      provider.slices.timetable!.getSchedule({
+        semester: "2025-2026-2",
+        includeLabSchedule: false,
+      })
+    ).rejects.toMatchObject({
+      code: ProviderErrorCode.BACKEND_PROTOCOL_ERROR,
+    })
+    expect(authorizeCount).toBe(1)
+    expect(scheduleAttempts).toBe(2)
+  })
 })

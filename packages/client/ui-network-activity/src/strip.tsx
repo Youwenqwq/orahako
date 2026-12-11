@@ -18,6 +18,7 @@ import type { ActivitySettingsStore } from "./state"
 
 const SUMMARY_VISIBLE_MS = 4_000
 const COMPACT_DONE_MS = 950
+const COMPACT_ERROR_MS = 1_450
 const TICK_MS = 100
 const MAX_VISIBLE_REQUESTS = 3
 
@@ -48,20 +49,41 @@ const COMPACT_DONE_STYLE = `
     stroke-dashoffset: 0;
   }
 }
-[data-network-compact-done] {
+@keyframes orahako-net-done-dot {
+  from {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+[data-network-compact-done="ok"] {
   animation: orahako-net-done-lifecycle ${COMPACT_DONE_MS}ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+[data-network-compact-done="error"] {
+  animation: orahako-net-done-lifecycle ${COMPACT_ERROR_MS}ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 [data-network-compact-done-check] {
   stroke-dasharray: 100;
   stroke-dashoffset: 100;
   animation: orahako-net-done-check 260ms cubic-bezier(0.22, 1, 0.36, 1) 60ms forwards;
 }
+[data-network-compact-done-dot] {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: orahako-net-done-dot 180ms cubic-bezier(0.22, 1, 0.36, 1) 180ms forwards;
+}
 @media (prefers-reduced-motion: reduce) {
   [data-network-compact-done],
-  [data-network-compact-done-check] {
+  [data-network-compact-done-check],
+  [data-network-compact-done-dot] {
     animation: none;
     stroke-dashoffset: 0;
     opacity: 1;
+    transform: none;
   }
 }
 `.trim()
@@ -207,13 +229,14 @@ export const NetworkActivityStrip: SlotComponent<NetworkActivityStripProps> = (p
   const needsTick = activePlacement && isBusy && (!isCompact || showTiming)
   const [now, setNow] = useState(monotonicNow)
   const [summaryVisible, setSummaryVisible] = useState(false)
-  const [compactDoneVisible, setCompactDoneVisible] = useState(false)
+  const [compactDoneOutcome, setCompactDoneOutcome] = useState<"ok" | "error" | null>(null)
   const [compactDoneKey, setCompactDoneKey] = useState(0)
   const [debugDismissed, setDebugDismissed] = useState(false)
   const wasBusy = useRef(false)
   const session = snapshot.session
   const lastOutcome = snapshot.history[snapshot.history.length - 1]?.outcome
-  const compactCompletedOk = lastOutcome === "ok"
+  const compactOutcome: "ok" | "error" | null =
+    session && session.unresolvedFailed > 0 ? "error" : lastOutcome === "ok" ? "ok" : null
 
   useEffect(() => {
     if (!needsTick) return
@@ -226,7 +249,7 @@ export const NetworkActivityStrip: SlotComponent<NetworkActivityStripProps> = (p
     if (isBusy) {
       wasBusy.current = true
       setSummaryVisible(false)
-      setCompactDoneVisible(false)
+      setCompactDoneOutcome(null)
       setDebugDismissed(false)
       return
     }
@@ -236,17 +259,18 @@ export const NetworkActivityStrip: SlotComponent<NetworkActivityStripProps> = (p
     const summaryTimer = setTimeout(() => setSummaryVisible(false), SUMMARY_VISIBLE_MS)
 
     let compactTimer: ReturnType<typeof setTimeout> | undefined
-    if (density === "compact" && showCompletionCheck && compactCompletedOk) {
+    if (density === "compact" && showCompletionCheck && compactOutcome !== null) {
       setCompactDoneKey((k) => k + 1)
-      setCompactDoneVisible(true)
-      compactTimer = setTimeout(() => setCompactDoneVisible(false), COMPACT_DONE_MS)
+      setCompactDoneOutcome(compactOutcome)
+      const durationMs = compactOutcome === "error" ? COMPACT_ERROR_MS : COMPACT_DONE_MS
+      compactTimer = setTimeout(() => setCompactDoneOutcome(null), durationMs)
     }
 
     return () => {
       clearTimeout(summaryTimer)
       if (compactTimer !== undefined) clearTimeout(compactTimer)
     }
-  }, [isBusy, density, showCompletionCheck, compactCompletedOk])
+  }, [isBusy, density, showCompletionCheck, compactOutcome])
 
   if (!activePlacement) return null
 
@@ -266,13 +290,17 @@ export const NetworkActivityStrip: SlotComponent<NetworkActivityStripProps> = (p
       )
     }
     if (!hasActive) {
-      if (!compactDoneVisible || !showCompletionCheck) return null
+      if (compactDoneOutcome === null || !showCompletionCheck) return null
+      const isError = compactDoneOutcome === "error"
       return (
         <span
           key={compactDoneKey}
-          data-network-compact-done=""
+          data-network-compact-done={compactDoneOutcome}
           aria-hidden="true"
-          className="pointer-events-none inline-flex shrink-0 items-center text-foreground/80"
+          className={cn(
+            "pointer-events-none inline-flex shrink-0 items-center",
+            isError ? "text-destructive/90" : "text-foreground/80"
+          )}
         >
           <style data-network-compact-done-style="">{COMPACT_DONE_STYLE}</style>
           <svg viewBox="0 0 16 16" className="size-3.5" fill="none">
@@ -281,18 +309,38 @@ export const NetworkActivityStrip: SlotComponent<NetworkActivityStripProps> = (p
               cy="8"
               r="6.25"
               stroke="currentColor"
-              strokeOpacity="0.28"
+              strokeOpacity={isError ? "0.38" : "0.28"}
               strokeWidth="1.2"
             />
-            <path
-              d="M4.8 8.2 L7 10.4 L11.4 5.8"
-              pathLength={100}
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              data-network-compact-done-check=""
-            />
+            {isError ? (
+              <>
+                <path
+                  d="M8 4.8 V8.7"
+                  pathLength={100}
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  data-network-compact-done-check=""
+                />
+                <circle
+                  cx="8"
+                  cy="11.15"
+                  r="0.85"
+                  fill="currentColor"
+                  data-network-compact-done-dot=""
+                />
+              </>
+            ) : (
+              <path
+                d="M4.8 8.2 L7 10.4 L11.4 5.8"
+                pathLength={100}
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                data-network-compact-done-check=""
+              />
+            )}
           </svg>
         </span>
       )

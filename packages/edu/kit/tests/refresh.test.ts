@@ -69,6 +69,32 @@ describe("refreshActiveQueries", () => {
     }
   })
 
+  it("resolves immediately once fetches settle even when failed queries leave stale fallbacks", async () => {
+    vi.useFakeTimers()
+    try {
+      let settled = false
+      const query = createQueryService((activity) => {
+        activity.set({ loadingCount: 0, refreshingCount: 1, staleCount: 1 })
+        setTimeout(() => activity.set({ loadingCount: 0, refreshingCount: 0, staleCount: 1 }), 5)
+      })
+
+      const pending = refreshActiveQueries(query, 15_000).then(() => {
+        settled = true
+      })
+
+      await vi.advanceTimersByTimeAsync(10)
+      await pending
+      expect(settled).toBe(true)
+      expect(query.activity.getSnapshot()).toEqual({
+        loadingCount: 0,
+        refreshingCount: 0,
+        staleCount: 1,
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("returns after the timeout when activity never settles", async () => {
     vi.useFakeTimers()
     try {

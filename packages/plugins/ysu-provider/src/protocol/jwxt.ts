@@ -384,9 +384,12 @@ export class NotLoggedInError extends JWXTError {
 }
 
 export class JWXTProtocolError extends JWXTError {
-  constructor(message?: string) {
+  readonly status?: number
+
+  constructor(message?: string, status?: number) {
     super(message)
     this.name = "JWXTProtocolError"
+    this.status = status
   }
 }
 
@@ -1452,7 +1455,7 @@ export function createJWXT(ctx: YSUContext, cas: CasAuthorizer): JWXTProtocol {
       throw new NotLoggedInError(`HTTP ${resp.status} from ${url}`)
     }
     if (resp.status >= 400) {
-      throw new JWXTProtocolError(`HTTP ${resp.status} from ${url}`)
+      throw new JWXTProtocolError(`HTTP ${resp.status} from ${url}`, resp.status)
     }
 
     const contentType = headerSingle(resp.headers, "content-type") ?? ""
@@ -1662,13 +1665,20 @@ export function createJWXT(ctx: YSUContext, cas: CasAuthorizer): JWXTProtocol {
     return promise
   }
 
+  function isReauthorizableError(error: unknown): boolean {
+    return (
+      error instanceof NotLoggedInError ||
+      (error instanceof JWXTProtocolError && error.status === 400)
+    )
+  }
+
   async function runWithReauth<T>(fn: () => Promise<T>): Promise<T> {
     await ensureAuthorized()
     const requestGeneration = sessionGeneration
     try {
       return await fn()
     } catch (e) {
-      if (e instanceof NotLoggedInError) {
+      if (isReauthorizableError(e)) {
         await reauthorize(requestGeneration)
         await waitForAuthTransition()
         return await fn()
