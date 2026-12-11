@@ -146,11 +146,27 @@ describe("buildCalendarSyncEvents & serializeCalendarIcs", () => {
 
     expect(ics).toContain("BEGIN:VCALENDAR\r\n")
     expect(ics).toContain("X-WR-CALNAME:2026-2027-1 日程\r\n")
+    expect(ics).toContain("REFRESH-INTERVAL;VALUE=DURATION:PT1H\r\n")
+    expect(ics).toContain("X-PUBLISHED-TTL:PT1H\r\n")
     expect(ics).toContain("SUMMARY:算法\\, 结构\\; 导论\r\n")
     expect(ics).toContain("DTSTART:20260907T000000Z\r\n")
     expect(ics).toContain("DTEND:20260907T014000Z\r\n")
     expect(ics).toContain("BEGIN:VALARM\r\n")
     expect(ics).toContain("TRIGGER:-PT15M\r\n")
     expect(ics).toContain("END:VCALENDAR\r\n")
+
+    const customIntervalIcs = serializeCalendarIcs(events, {
+      refreshIntervalMinutes: 30,
+      now: new Date("2026-09-01T00:00:00Z"),
+    })
+    expect(customIntervalIcs).toContain("REFRESH-INTERVAL;VALUE=DURATION:PT30M\r\n")
+    expect(customIntervalIcs).toContain("X-PUBLISHED-TTL:PT30M\r\n")
+
+    const noIntervalIcs = serializeCalendarIcs(events, {
+      refreshIntervalMinutes: 0,
+      now: new Date("2026-09-01T00:00:00Z"),
+    })
+    expect(noIntervalIcs).not.toContain("REFRESH-INTERVAL")
+    expect(noIntervalIcs).not.toContain("X-PUBLISHED-TTL")
   })
 })

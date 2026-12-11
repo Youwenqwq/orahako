@@ -148,6 +148,7 @@ import {
   type SharedScheduleLinkRecord,
   type WidgetAssistantPosition,
 } from "./stores"
+import type { WebcalSyncStatus } from "./webcal-sync"
 import { WidgetDiscovery } from "./widget-discovery"
 
 export const SCHEDULE_PAGE_CHILDREN = {
@@ -169,6 +170,7 @@ export interface SchedulePageInject {
     readonly customizationsHydrated: ObservableSource<boolean>
     readonly scheduleState: ObservableSource<ScheduleEffectiveSnapshot>
     readonly calendarSyncStatus: ObservableSource<CalendarSyncStatus>
+    readonly webcalSyncStatus: ObservableSource<WebcalSyncStatus>
     readonly provider: ObservableSource<ProviderRuntimeSnapshot>
     readonly session: ObservableSource<SessionSnapshot>
     readonly schedule: ObservableSource<QuerySnapshot<Course[]>>
@@ -210,8 +212,6 @@ export interface SchedulePageInject {
   readonly clearSystemCalendar?: () => Promise<void>
   readonly calendarFeedEndpoint?: string
   readonly publishWebcalFeed?: (
-    ics: string,
-    count: number,
     rotate?: boolean
   ) => Promise<{ readonly readToken: string; readonly count: number }>
   readonly deleteWebcalFeed?: () => Promise<void>
@@ -349,6 +349,7 @@ export const SchedulePage: SlotComponent<SchedulePageProps> = (props) => {
   const customizationsHydrated = props.useCustomizationsHydrated()
   const scheduleState = props.useScheduleState()
   const calendarSyncStatus = props.useCalendarSyncStatus()
+  const webcalSyncStatus = props.useWebcalSyncStatus()
   const providerSnap = props.useProvider()
   const sessionSnap = props.useSession()
   const scheduleQuery = props.useSchedule()
@@ -958,40 +959,15 @@ export const SchedulePage: SlotComponent<SchedulePageProps> = (props) => {
     }
   }
 
-  const buildWebcalIcsPayload = (includeExams: boolean, writeReminders: boolean) => {
-    const events = buildCalendarSyncEvents({
-      courses,
-      extraEntries: overlayEntries,
-      periods,
-      currentWeek: currentWeek ?? snapshot,
-      calendar: termCalendar,
-      timeZone,
-      now: new Date(clockTick),
-      includeExams,
-      examTitlePrefix: t("schedule.examTitlePrefix"),
-      remindMinutes: writeReminders ? settings.classReminderMinutes : undefined,
-    })
-    const calendarLabel = semester ? `酸橙盒 · ${semester}` : "酸橙盒 · 日程"
-    const ics = serializeCalendarIcs(events, {
-      calendarName: calendarLabel,
-      now: new Date(clockTick),
-    })
-    return { ics, count: events.length }
-  }
-
   const handlePublishWebcal = async (rotate = false): Promise<void> => {
     if (!props.publishWebcalFeed) return
-    const { ics, count } = buildWebcalIcsPayload(
-      settings.webcalIncludeExams,
-      settings.webcalWriteReminders
-    )
-    if (count === 0) {
-      toast.info(t("schedule.exportIcsEmpty"))
-      return
-    }
     setWebcalAction(rotate ? "rotate" : settings.webcalEnabled ? "update" : "enable")
     try {
-      await props.publishWebcalFeed(ics, count, rotate)
+      const { count } = await props.publishWebcalFeed(rotate)
+      if (count === 0) {
+        toast.info(t("schedule.exportIcsEmpty"))
+        return
+      }
       toast.success(
         rotate ? t("schedule.webcalRotatedToast") : t("schedule.webcalUpdatedToast", { count })
       )
@@ -2119,24 +2095,29 @@ export const SchedulePage: SlotComponent<SchedulePageProps> = (props) => {
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                     <span className="text-xs text-muted-foreground">
-                      {settings.webcalLastSyncedCount !== null
-                        ? t("settings.calendarSyncSyncedCount", {
-                            count: settings.webcalLastSyncedCount,
-                          })
-                        : ""}
+                      {webcalSyncStatus.syncing
+                        ? t("settings.calendarSyncSyncing")
+                        : webcalSyncStatus.error
+                          ? webcalSyncStatus.error
+                          : settings.webcalLastSyncedCount !== null
+                            ? t("settings.calendarSyncSyncedCount", {
+                                count: settings.webcalLastSyncedCount,
+                              })
+                            : ""}
                     </span>
                     <div className="flex items-center gap-1.5">
                       <Button
                         type="button"
                         size="sm"
                         variant="outline"
-                        disabled={webcalPending}
+                        disabled={webcalPending || webcalSyncStatus.syncing}
                         onClick={() => void handlePublishWebcal(false)}
                       >
                         <RefreshCw
                           className={cn(
                             "mr-1 size-3.5",
-                            webcalAction === "update" && "animate-spin"
+                            (webcalAction === "update" || webcalSyncStatus.syncing) &&
+                              "animate-spin"
                           )}
                         />
                         {t("schedule.webcalUpdateNow")}

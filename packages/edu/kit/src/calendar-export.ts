@@ -54,6 +54,11 @@ export interface SerializeCalendarIcsOptions {
   readonly calendarName?: string
   readonly prodId?: string
   readonly now?: Date
+  /**
+   * Suggested polling interval in minutes emitted via RFC 7986 `REFRESH-INTERVAL`
+   * and legacy `X-PUBLISHED-TTL`. Defaults to 60 (1 hour); pass 0 to omit.
+   */
+  readonly refreshIntervalMinutes?: number
 }
 
 function resolveCourseRange(
@@ -304,6 +309,14 @@ function foldIcsLine(line: string): string {
   return chunks.join("\r\n")
 }
 
+function formatIcsDurationMinutes(minutes: number): string {
+  const rounded = Math.max(1, Math.round(minutes))
+  if (rounded % 60 === 0) {
+    return `PT${rounded / 60}H`
+  }
+  return `PT${rounded}M`
+}
+
 /** Serializes calendar events into an RFC 5545 `.ics` string. */
 export function serializeCalendarIcs(
   events: readonly CalendarSyncEvent[],
@@ -312,6 +325,7 @@ export function serializeCalendarIcs(
   const calendarName = options.calendarName || "酸橙盒日程"
   const prodId = options.prodId || "-//Orahako//Schedule//CN"
   const dtStamp = formatIcsUtc((options.now ?? new Date()).getTime())
+  const refreshMinutes = options.refreshIntervalMinutes ?? 60
 
   const lines: string[] = [
     "BEGIN:VCALENDAR",
@@ -321,6 +335,11 @@ export function serializeCalendarIcs(
     "METHOD:PUBLISH",
     `X-WR-CALNAME:${escapeIcsText(calendarName)}`,
   ]
+  if (Number.isFinite(refreshMinutes) && refreshMinutes > 0) {
+    const duration = formatIcsDurationMinutes(refreshMinutes)
+    lines.push(`REFRESH-INTERVAL;VALUE=DURATION:${duration}`)
+    lines.push(`X-PUBLISHED-TTL:${duration}`)
+  }
 
   for (const event of events) {
     lines.push("BEGIN:VEVENT")

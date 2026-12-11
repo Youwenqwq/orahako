@@ -49,7 +49,39 @@ describe("EdgeOne /api/calendar Edge Function", () => {
     })
     expect(getRes.status).toBe(200)
     expect(getRes.headers.get("content-type")).toBe("text/calendar; charset=utf-8")
+    const etag = getRes.headers.get("etag")
+    const lastModified = getRes.headers.get("last-modified")
+    expect(etag).toMatch(/^"[0-9a-f]{16}"$/)
+    expect(lastModified).toBeTruthy()
     expect(await getRes.text()).toBe(sampleIcs)
+
+    const notModifiedByEtag = await onRequest({
+      request: new Request(`https://orahako.welain.com/api/calendar?token=${readToken}`, {
+        method: "GET",
+        headers: { "if-none-match": etag! },
+      }),
+      env,
+    })
+    expect(notModifiedByEtag.status).toBe(304)
+    expect(notModifiedByEtag.headers.get("etag")).toBe(etag)
+
+    const notModifiedByDate = await onRequest({
+      request: new Request(`https://orahako.welain.com/api/calendar?token=${readToken}`, {
+        method: "GET",
+        headers: { "if-modified-since": lastModified! },
+      }),
+      env,
+    })
+    expect(notModifiedByDate.status).toBe(304)
+
+    const staleDateRes = await onRequest({
+      request: new Request(`https://orahako.welain.com/api/calendar?token=${readToken}`, {
+        method: "GET",
+        headers: { "if-modified-since": "Mon, 01 Jan 2024 00:00:00 GMT" },
+      }),
+      env,
+    })
+    expect(staleDateRes.status).toBe(200)
 
     const badPutRes = await onRequest({
       request: new Request("https://orahako.welain.com/api/calendar", {

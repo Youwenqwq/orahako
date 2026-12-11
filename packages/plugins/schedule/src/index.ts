@@ -74,6 +74,7 @@ import {
   type SchedulePageProps,
 } from "./page"
 import { ScheduleRegistry } from "./registry"
+import { generateWebcalToken, WebcalFeedSyncController, type WebcalSyncStatus } from "./webcal-sync"
 import {
   ClassReminderSettings,
   ScheduleStartupOption,
@@ -237,16 +238,6 @@ function parsePeriodClockMinutes(timeStr: string | undefined): number | undefine
   const hours = Number(match[1])
   const minutes = Number(match[2])
   return hours < 24 && minutes < 60 ? hours * 60 + minutes : undefined
-}
-
-function generateWebcalToken(): string {
-  const bytes = new Uint8Array(24)
-  crypto.getRandomValues(bytes)
-  let binary = ""
-  for (let i = 0; i < bytes.length; i += 1) {
-    binary += String.fromCharCode(bytes[i]!)
-  }
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "")
 }
 
 export interface SchedulePluginConfig extends PluginConfig {
@@ -823,64 +814,109 @@ export const schedulePlugin = definePlugin({
       return { fileName, savedToDownloads: true, shared: false }
     }
 
+    const emptyWebcalSyncStatus = createObservableSource<WebcalSyncStatus>({
+      syncing: false,
+      lastSyncedCount: null,
+      lastSyncedAt: null,
+      error: null,
+    })
+
     const calendarFeedEndpoint = normalizeEndpoint(config.calendarFeedEndpoint)
 
-    const publishWebcalFeed = calendarFeedEndpoint
-      ? async (
-          ics: string,
-          count: number,
-          rotate = false
-        ): Promise<{ readonly readToken: string; readonly count: number }> => {
-          const current = settingsStore.source.getSnapshot()
-          if (rotate && current.webcalReadToken && current.webcalWriteToken) {
-            await fetch(calendarFeedEndpoint, {
-              method: "DELETE",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                readToken: current.webcalReadToken,
-                writeToken: current.webcalWriteToken,
-              }),
-            }).catch(() => {})
-          }
-          const readToken =
-            !rotate && current.webcalReadToken ? current.webcalReadToken : generateWebcalToken()
-          const writeToken =
-            !rotate && current.webcalWriteToken ? current.webcalWriteToken : generateWebcalToken()
+    const webcalController = calendarFeedEndpoint
+      ? new WebcalFeedSyncController({
+          endpoint: calendarFeedEndpoint,
+          settingsStore,
+          hydratedSources: [patchesStore.hydrated, customizationsStore.hydrated],
+          dataSources: [
+            defaultScheduleSource,
+            defaultCurrentWeekSource,
+            defaultTermCalendarSource,
+            periodsSource,
+            patchesStore.source,
+            customizationsStore.source,
+            registry.state,
+            providerStateSource,
+            sessionStateSource,
+          ],
+          resolveInput: (mode) => {
+            const providerSnap = providerStateSource.getSnapshot()
+            const sessionSnap = sessionStateSource.getSnapshot()
+            const academicRuntime = Boolean(provider && session)
+            if (academicRuntime) {
+              if (!sessionSnap.hasHydrated) {
+                return {
+                  courses: [],
+                  extraEntries: [],
+                  periods: [],
+                  currentWeek: null,
+                  ready: false,
+                }
+              }
+              if (mode === "auto" && !sessionSnap.isAuthenticated) {
+                return {
+                  courses: [],
+                  extraEntries: [],
+                  periods: [],
+                  currentWeek: null,
+                  ready: false,
+                }
+              }
+              if (
+                sessionSnap.isAuthenticated &&
+                isTimetableEnabled() &&
+                defaultScheduleSource.getSnapshot().data === undefined
+              ) {
+                return {
+                  courses: [],
+                  extraEntries: [],
+                  periods: [],
+                  currentWeek: null,
+                  ready: false,
+                }
+              }
+            }
+            const rawCourses = defaultScheduleSource.getSnapshot().data
+            const currentWeek = defaultCurrentWeekSource.getSnapshot().data ?? null
+            const calendar = defaultTermCalendarSource.getSnapshot().data
+            const periods = periodsSource.getSnapshot().data ?? []
+            const effective = computeEffectiveScheduleSnapshot({
+              rawCourses,
+              calendar,
+              currentWeek,
+              providerSnapshot: providerSnap,
+              sessionSnapshot: sessionSnap,
+              patchesState: patchesStore.source.getSnapshot(),
+              patchesHydrated: patchesStore.hydrated.getSnapshot(),
+              customizationsState: customizationsStore.source.getSnapshot(),
+              customizationsHydrated: customizationsStore.hydrated.getSnapshot(),
+            })
+            const timeZone =
+              providerSnap.provider?.slices.timetable?.scheduleRules?.timeZone ??
+              providerSnap.provider?.timeZone
+            const semester = currentWeek?.semester ?? calendar?.semester
+            return {
+              courses: effective.courses,
+              extraEntries: registry.state.getSnapshot().entries,
+              periods,
+              currentWeek,
+              calendar,
+              timeZone,
+              semester,
+              ready: true,
+            }
+          },
+          getExamTitlePrefix: () => i18n.translator(scheduleDictionary)("schedule.examTitlePrefix"),
+        })
+      : null
 
-          const response = await fetch(calendarFeedEndpoint, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ readToken, writeToken, ics }),
-          })
-          if (!response.ok) {
-            const detail = await response.text().catch(() => "")
-            throw new Error(detail || `HTTP ${response.status}`)
-          }
-          settingsStore.actions.setWebcalPublished({
-            readToken,
-            writeToken,
-            count,
-            syncedAt: Date.now(),
-          })
-          return { readToken, count }
-        }
+    const publishWebcalFeed = webcalController
+      ? (rotate = false): Promise<{ readonly readToken: string; readonly count: number }> =>
+          webcalController.publish({ rotate })
       : undefined
 
-    const deleteWebcalFeed = calendarFeedEndpoint
-      ? async (): Promise<void> => {
-          const current = settingsStore.source.getSnapshot()
-          if (current.webcalReadToken && current.webcalWriteToken) {
-            await fetch(calendarFeedEndpoint, {
-              method: "DELETE",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                readToken: current.webcalReadToken,
-                writeToken: current.webcalWriteToken,
-              }),
-            }).catch(() => {})
-          }
-          settingsStore.actions.clearWebcal()
-        }
+    const deleteWebcalFeed = webcalController
+      ? (): Promise<void> => webcalController.deleteFeed()
       : undefined
 
     const shareApiEndpoint = normalizeEndpoint(config.shareApiEndpoint)
@@ -968,6 +1004,7 @@ export const schedulePlugin = definePlugin({
             customizationsHydrated: customizationsStore.hydrated,
             scheduleState: registry.state,
             calendarSyncStatus: controller?.calendarSyncStatus ?? emptyCalendarSyncStatus,
+            webcalSyncStatus: webcalController?.status ?? emptyWebcalSyncStatus,
             provider: providerStateSource,
             session: sessionStateSource,
             schedule: pageScheduleSource,
@@ -1256,6 +1293,7 @@ export const schedulePlugin = definePlugin({
       for (const unsubscribe of baseSubscriptions) unsubscribe()
       detachPersonalSource()
       minuteClock.dispose()
+      webcalController?.dispose()
       registry.dispose()
       try {
         await controller?.dispose()

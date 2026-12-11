@@ -95,6 +95,24 @@ export function onRequestOptions({ request }) {
   });
 }
 
+async function computeIcsEtag(ics) {
+  const hash = await sha256Hex(ics);
+  return `"${hash.slice(0, 16)}"`;
+}
+
+function normalizeEtagValue(raw) {
+  return raw.trim().replace(/^W\//i, '');
+}
+
+function matchesIfNoneMatch(headerValue, etag) {
+  if (!headerValue) return false;
+  const target = normalizeEtagValue(etag);
+  return headerValue
+    .split(',')
+    .map((part) => part.trim())
+    .some((part) => part === '*' || normalizeEtagValue(part) === target);
+}
+
 export async function onRequestGet({ request, env }) {
   const kv = resolveKv(env);
   if (!kv) {
@@ -112,13 +130,41 @@ export async function onRequestGet({ request, env }) {
     return new Response('Calendar feed not found', { status: 404 });
   }
 
+  const etag =
+    typeof record.etag === 'string' && record.etag.length > 0
+      ? record.etag
+      : await computeIcsEtag(record.ics);
+  const updatedAtMs = typeof record.updatedAt === 'number' ? record.updatedAt : null;
+  const lastModified = updatedAtMs !== null ? new Date(updatedAtMs).toUTCString() : null;
+
+  const cacheHeaders = {
+    'Cache-Control': 'no-cache, must-revalidate, max-age=300',
+    ETag: etag,
+    ...(lastModified ? { 'Last-Modified': lastModified } : {}),
+  };
+
+  const ifNoneMatch = request.headers.get('if-none-match');
+  if (ifNoneMatch) {
+    if (matchesIfNoneMatch(ifNoneMatch, etag)) {
+      return new Response(null, { status: 304, headers: cacheHeaders });
+    }
+  } else if (updatedAtMs !== null) {
+    const ifModifiedSince = request.headers.get('if-modified-since');
+    if (ifModifiedSince) {
+      const sinceMs = Date.parse(ifModifiedSince);
+      if (Number.isFinite(sinceMs) && Math.floor(updatedAtMs / 1000) * 1000 <= sinceMs) {
+        return new Response(null, { status: 304, headers: cacheHeaders });
+      }
+    }
+  }
+
   return new Response(record.ics, {
     status: 200,
     headers: {
       'Content-Type': 'text/calendar; charset=utf-8',
       'Content-Disposition': 'inline; filename="orahako-schedule.ics"',
-      'Cache-Control': 'no-cache, max-age=300',
       'X-Content-Type-Options': 'nosniff',
+      ...cacheHeaders,
     },
   });
 }
@@ -169,11 +215,12 @@ export async function onRequestPut({ request, env }) {
   }
 
   const updatedAt = Date.now();
-  await kv.put(key, JSON.stringify({ ics, writeHash, updatedAt }), {
+  const etag = await computeIcsEtag(ics);
+  await kv.put(key, JSON.stringify({ ics, writeHash, updatedAt, etag }), {
     expirationTtl: CALENDAR_TTL_SECONDS,
   });
 
-  return jsonResponse(200, { ok: true, updatedAt, bytes: byteLength }, origin);
+  return jsonResponse(200, { ok: true, updatedAt, etag, bytes: byteLength }, origin);
 }
 
 export async function onRequestDelete({ request, env }) {

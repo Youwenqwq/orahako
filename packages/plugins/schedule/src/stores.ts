@@ -59,6 +59,7 @@ export interface ScheduleSettingsState {
   readonly webcalWriteToken: string | null
   readonly webcalLastSyncedAt: number | null
   readonly webcalLastSyncedCount: number | null
+  readonly webcalLastSyncedHash: string | null
   readonly sharedLinks: readonly SharedScheduleLinkRecord[]
   readonly shareMaskEnabled: boolean
   readonly shareMaskShowTitle: boolean
@@ -100,6 +101,7 @@ export const scheduleSettingsStore = defineStore({
     webcalWriteToken: null,
     webcalLastSyncedAt: null,
     webcalLastSyncedCount: null,
+    webcalLastSyncedHash: null,
     sharedLinks: [],
     shareMaskEnabled: false,
     shareMaskShowTitle: false,
@@ -246,6 +248,7 @@ export const scheduleSettingsStore = defineStore({
         readonly writeToken: string
         readonly count: number
         readonly syncedAt: number
+        readonly hash?: string
       }
     ) {
       ctx.set((prev) => ({
@@ -255,6 +258,7 @@ export const scheduleSettingsStore = defineStore({
         webcalWriteToken: payload.writeToken,
         webcalLastSyncedCount: payload.count,
         webcalLastSyncedAt: payload.syncedAt,
+        webcalLastSyncedHash: payload.hash ?? prev.webcalLastSyncedHash,
       }))
     },
     clearWebcal(ctx) {
@@ -265,6 +269,7 @@ export const scheduleSettingsStore = defineStore({
         webcalWriteToken: null,
         webcalLastSyncedCount: null,
         webcalLastSyncedAt: null,
+        webcalLastSyncedHash: null,
       }))
     },
     setShareMaskEnabled(ctx, enabled: boolean) {
