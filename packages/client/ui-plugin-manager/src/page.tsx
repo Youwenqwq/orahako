@@ -1,4 +1,13 @@
-import { Download, Package, Puzzle, RefreshCw, ShieldAlert, Trash2 } from "lucide-react"
+import {
+  ChevronDown,
+  ChevronUp,
+  Download,
+  Package,
+  Puzzle,
+  RefreshCw,
+  ShieldAlert,
+  Trash2,
+} from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { toast } from "sonner"
 import {
@@ -35,6 +44,7 @@ import {
   Badge,
   Button,
   Checkbox,
+  cn,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -268,6 +278,11 @@ export const PluginsPage: SlotComponent<PluginsPageProps> = (props) => {
   const lastUpdateCheck = useStore((s) => s.lastUpdateCheck)
   const showSystemPlugins = useStore((s) => s.showSystemPlugins)
   const skipSideloadWarning = useStore((s) => s.skipSideloadWarning)
+  const collapsedInstalledCategories = useStore((s) => s.collapsedInstalledCategories)
+  const collapsedCategorySet = useMemo(
+    () => new Set(collapsedInstalledCategories),
+    [collapsedInstalledCategories]
+  )
   const marketEnabled = preference.marketEnabled ?? false
   const customMarketUrl = preference.customMarketUrl ?? ""
   const [defaultMarketUrl] = useState(() => getMarketUrl())
@@ -300,6 +315,17 @@ export const PluginsPage: SlotComponent<PluginsPageProps> = (props) => {
   }
   const [sideloadDialogOpen, setSideloadDialogOpen] = useState(false)
   const [dontShowSideloadAgain, setDontShowSideloadAgain] = useState(false)
+  const [expandedInstalledGroups, setExpandedInstalledGroups] = useState<ReadonlySet<string>>(
+    () => new Set()
+  )
+  const toggleInstalledGroupExpanded = useCallback((groupId: string) => {
+    setExpandedInstalledGroups((prev) => {
+      const next = new Set(prev)
+      if (next.has(groupId)) next.delete(groupId)
+      else next.add(groupId)
+      return next
+    })
+  }, [])
   const sideloadInputRef = useRef<HTMLInputElement>(null)
   const checkingRef = useRef(false)
   const initialFetchUrlRef = useRef<string | undefined>(undefined)
@@ -606,8 +632,12 @@ export const PluginsPage: SlotComponent<PluginsPageProps> = (props) => {
   const installedGroups = groupByPluginCategory(visibleRows, categories).map((group) => ({
     id: group.id,
     plugins: [...group.plugins].sort((left, right) => {
-      if (left.source === right.source) return 0
-      return left.source === "external" ? -1 : 1
+      const leftExternal = left.source === "external" ? 0 : 1
+      const rightExternal = right.source === "external" ? 0 : 1
+      if (leftExternal !== rightExternal) return leftExternal - rightExternal
+      const leftProtected = left.protected ? 1 : 0
+      const rightProtected = right.protected ? 1 : 0
+      return leftProtected - rightProtected
     }),
   }))
 
@@ -855,134 +885,188 @@ export const PluginsPage: SlotComponent<PluginsPageProps> = (props) => {
             </EmptyHeader>
           </Empty>
         ) : (
-          installedGroups.map((group) => (
-            <SettingsSection
-              key={group.id}
-              title={resolveCategoryLabel(group.id, locale, categories)}
-              data-plugin-group={group.id}
-            >
-              <GroupedList inset="edge">
-                {group.plugins.map((plugin) => {
-                  const statusKey = STATUS_KEYS[plugin.status] ?? "disabled"
-                  const appearanceAction = renderAppearanceAction(
-                    plugin.id,
-                    plugin.status,
-                    plugin.name,
-                    plugin.formFactors
-                  )
-                  const exclusive = exclusiveFormFactor(plugin.formFactors)
-                  return (
-                    <div key={plugin.id} className="flex flex-col gap-2.5 px-4 py-3.5">
-                      <div className="flex min-w-0 items-center justify-between gap-3">
-                        <button
-                          type="button"
-                          data-plugin-detail={plugin.id}
-                          onClick={() => handleOpenPluginDetail(plugin.id)}
-                          className="min-w-0 flex-1 cursor-pointer text-left transition-opacity hover:opacity-80"
-                        >
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="truncate text-[15px] font-medium text-foreground">
-                              {plugin.name}
-                            </span>
-                            {plugin.withdrawn && (
-                              <Badge
-                                variant="outline"
-                                data-plugin-withdrawn={plugin.id}
-                                className="h-4.5 shrink-0 rounded-full border-destructive/35 bg-destructive/10 px-1.5 text-[10px] font-medium text-destructive"
-                              >
-                                {t("withdrawnBadge")}
-                              </Badge>
-                            )}
-                            {exclusive && (
-                              <Badge
-                                variant="secondary"
-                                className="h-4.5 shrink-0 rounded-full px-1.5 text-[10px] font-normal"
-                              >
-                                {t(exclusive === "desktop" ? "desktopOnly" : "mobileOnly")}
-                              </Badge>
-                            )}
-                          </div>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
-                            <span className="truncate font-mono">v{plugin.version}</span>
-                            <span>·</span>
-                            <span>{t(plugin.source)}</span>
-                            <span>·</span>
-                            <span
-                              className={
-                                plugin.status === "failed" ? "font-medium text-destructive" : ""
-                              }
+          installedGroups.map((group) => {
+            const isCategoryCollapsed = collapsedCategorySet.has(group.id)
+            const foldLimit = isMobile ? 3 : 4
+            const isGroupExpanded = expandedInstalledGroups.has(group.id)
+            const shouldFold = group.plugins.length > foldLimit + 1
+            const visiblePlugins =
+              shouldFold && !isGroupExpanded ? group.plugins.slice(0, foldLimit) : group.plugins
+            const remainingCount = group.plugins.length - visiblePlugins.length
+            const toggleLabel =
+              shouldFold && !isGroupExpanded
+                ? t("marketExpandGroup", { count: remainingCount })
+                : t("marketCollapseGroup")
+
+            return (
+              <SettingsSection
+                key={group.id}
+                title={
+                  <button
+                    type="button"
+                    data-installed-category-toggle={group.id}
+                    aria-expanded={!isCategoryCollapsed}
+                    onClick={() => actions.toggleInstalledCategoryCollapsed(group.id)}
+                    className="flex w-full cursor-pointer items-center justify-between gap-2 text-left transition-colors hover:text-foreground"
+                  >
+                    <span className="inline-flex min-w-0 items-center gap-1.5">
+                      <span className="truncate">
+                        {resolveCategoryLabel(group.id, locale, categories)}
+                      </span>
+                      <span className="text-[11px] font-normal text-muted-foreground/75 tabular-nums">
+                        {group.plugins.length}
+                      </span>
+                    </span>
+                    <ChevronDown
+                      className={cn(
+                        "size-3.5 shrink-0 transition-transform duration-200",
+                        isCategoryCollapsed && "-rotate-90"
+                      )}
+                    />
+                  </button>
+                }
+                data-plugin-group={group.id}
+              >
+                {!isCategoryCollapsed && (
+                  <GroupedList inset="edge">
+                    {visiblePlugins.map((plugin) => {
+                      const statusKey = STATUS_KEYS[plugin.status] ?? "disabled"
+                      const appearanceAction = renderAppearanceAction(
+                        plugin.id,
+                        plugin.status,
+                        plugin.name,
+                        plugin.formFactors
+                      )
+                      const exclusive = exclusiveFormFactor(plugin.formFactors)
+                      return (
+                        <div key={plugin.id} className="flex flex-col gap-2.5 px-4 py-3.5">
+                          <div className="flex min-w-0 items-center justify-between gap-3">
+                            <button
+                              type="button"
+                              data-plugin-detail={plugin.id}
+                              onClick={() => handleOpenPluginDetail(plugin.id)}
+                              className="min-w-0 flex-1 cursor-pointer text-left transition-opacity hover:opacity-80"
                             >
-                              {t(statusKey)}
-                            </span>
-                          </div>
-                        </button>
-                        {!plugin.protected && (
-                          <Switch
-                            checked={
-                              plugin.status === "active" ||
-                              plugin.status === "starting" ||
-                              plugin.status === "waiting"
-                            }
-                            disabled={
-                              locked ||
-                              !plugin.supported ||
-                              plugin.status === "registered" ||
-                              plugin.status === "starting"
-                            }
-                            onCheckedChange={(enabled) =>
-                              void runAction(plugin.id, async () => {
-                                if (enabled) await enablePlugin(plugin.id)
-                                else disablePlugin(plugin.id)
-                              })
-                            }
-                            aria-label={t("toggle", { name: plugin.name })}
-                          />
-                        )}
-                      </div>
-                      {plugin.withdrawn && (
-                        <WithdrawnNotice
-                          withdrawn={plugin.withdrawn}
-                          message={t("withdrawnInstalledNotice", {
-                            reason: plugin.withdrawn.reason,
-                          })}
-                          t={t}
-                          onOpenReplacement={handleOpenPluginDetail}
-                          dataAttr={{ "data-plugin-withdrawn-notice": plugin.id }}
-                        />
-                      )}
-                      {plugin.error && (
-                        <p className="text-xs break-words text-destructive">{plugin.error}</p>
-                      )}
-                      {(appearanceAction || plugin.source === "external") && (
-                        <div className="flex flex-wrap items-center justify-end gap-2">
-                          {appearanceAction}
-                          {plugin.source === "external" && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="h-7 rounded-lg px-2.5 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
-                              disabled={locked}
-                              onClick={() => {
-                                if (askConfirmUninstall(plugin.name)) {
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="truncate text-[15px] font-medium text-foreground">
+                                  {plugin.name}
+                                </span>
+                                {plugin.withdrawn && (
+                                  <Badge
+                                    variant="outline"
+                                    data-plugin-withdrawn={plugin.id}
+                                    className="h-4.5 shrink-0 rounded-full border-destructive/35 bg-destructive/10 px-1.5 text-[10px] font-medium text-destructive"
+                                  >
+                                    {t("withdrawnBadge")}
+                                  </Badge>
+                                )}
+                                {exclusive && (
+                                  <Badge
+                                    variant="secondary"
+                                    className="h-4.5 shrink-0 rounded-full px-1.5 text-[10px] font-normal"
+                                  >
+                                    {t(exclusive === "desktop" ? "desktopOnly" : "mobileOnly")}
+                                  </Badge>
+                                )}
+                              </div>
+                              <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+                                <span className="truncate font-mono">v{plugin.version}</span>
+                                <span>·</span>
+                                <span>{t(plugin.source)}</span>
+                                <span>·</span>
+                                <span
+                                  className={
+                                    plugin.status === "failed" ? "font-medium text-destructive" : ""
+                                  }
+                                >
+                                  {t(statusKey)}
+                                </span>
+                              </div>
+                            </button>
+                            {!plugin.protected && (
+                              <Switch
+                                checked={
+                                  plugin.status === "active" ||
+                                  plugin.status === "starting" ||
+                                  plugin.status === "waiting"
+                                }
+                                disabled={
+                                  locked ||
+                                  !plugin.supported ||
+                                  plugin.status === "registered" ||
+                                  plugin.status === "starting"
+                                }
+                                onCheckedChange={(enabled) =>
                                   void runAction(plugin.id, async () => {
-                                    await uninstallPlugin(plugin.id)
-                                    clearSessionInstalled?.(plugin.id)
+                                    if (enabled) await enablePlugin(plugin.id)
+                                    else disablePlugin(plugin.id)
                                   })
                                 }
-                              }}
-                            >
-                              <Trash2 className="size-3.5" />
-                              {t("uninstall")}
-                            </Button>
+                                aria-label={t("toggle", { name: plugin.name })}
+                              />
+                            )}
+                          </div>
+                          {plugin.withdrawn && (
+                            <WithdrawnNotice
+                              withdrawn={plugin.withdrawn}
+                              message={t("withdrawnInstalledNotice", {
+                                reason: plugin.withdrawn.reason,
+                              })}
+                              t={t}
+                              onOpenReplacement={handleOpenPluginDetail}
+                              dataAttr={{ "data-plugin-withdrawn-notice": plugin.id }}
+                            />
+                          )}
+                          {plugin.error && (
+                            <p className="text-xs break-words text-destructive">{plugin.error}</p>
+                          )}
+                          {(appearanceAction || plugin.source === "external") && (
+                            <div className="flex flex-wrap items-center justify-end gap-2">
+                              {appearanceAction}
+                              {plugin.source === "external" && (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-7 rounded-lg px-2.5 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                  disabled={locked}
+                                  onClick={() => {
+                                    if (askConfirmUninstall(plugin.name)) {
+                                      void runAction(plugin.id, async () => {
+                                        await uninstallPlugin(plugin.id)
+                                        clearSessionInstalled?.(plugin.id)
+                                      })
+                                    }
+                                  }}
+                                >
+                                  <Trash2 className="size-3.5" />
+                                  {t("uninstall")}
+                                </Button>
+                              )}
+                            </div>
                           )}
                         </div>
-                      )}
-                    </div>
-                  )
-                })}
-              </GroupedList>
-            </SettingsSection>
-          ))
+                      )
+                    })}
+                    {shouldFold && (
+                      <button
+                        type="button"
+                        data-installed-group-toggle={group.id}
+                        onClick={() => toggleInstalledGroupExpanded(group.id)}
+                        className="flex w-full cursor-pointer items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-medium text-primary transition-colors active:bg-muted/60"
+                      >
+                        <span>{toggleLabel}</span>
+                        {isGroupExpanded ? (
+                          <ChevronUp className="size-3.5" />
+                        ) : (
+                          <ChevronDown className="size-3.5" />
+                        )}
+                      </button>
+                    )}
+                  </GroupedList>
+                )}
+              </SettingsSection>
+            )
+          })
         )}
       </section>
     </div>

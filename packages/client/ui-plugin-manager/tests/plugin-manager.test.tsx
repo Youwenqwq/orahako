@@ -4508,4 +4508,233 @@ describe("@orahako/ui-plugin-manager", () => {
       host.dispose()
     }
   })
+
+  it("prioritizes external/toggleable plugins, folds large installed groups, and persists category collapse", async () => {
+    let blobCounter = 0
+    vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+      const code = blob instanceof Blob ? "export default { apply() {} }" : ""
+      return `data:text/javascript;base64,${btoa(code)}#pm-installed-fold-${++blobCounter}`
+    })
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
+
+    const storageMap = new Map<string, string>()
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => storageMap.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        storageMap.set(key, value)
+      },
+      removeItem: (key: string) => {
+        storageMap.delete(key)
+      },
+    })
+
+    const backend = createMemoryPackageBackend()
+    const makeInstalledPlugins = () => {
+      const feature = (id: string, name: string, isProtected = false) => ({
+        isProtected,
+        plugin: definePlugin({
+          manifest: {
+            id,
+            name,
+            version: "1.0.0",
+            apiVersion: 1,
+            entry: "index.js",
+            kind: "feature",
+            categories: ["general"],
+          },
+          apply() {},
+        }),
+      })
+
+      const features = [
+        feature("builtin.protected-1", "受保护内置 1", true),
+        feature("builtin.protected-2", "受保护内置 2", true),
+        feature("builtin.toggle-1", "可启停内置 1", false),
+        feature("builtin.toggle-2", "可启停内置 2", false),
+        feature("builtin.protected-3", "受保护内置 3", true),
+      ]
+
+      return {
+        compositionPlugins: [
+          { id: slotRegistryPlugin.manifest.id, protected: true },
+          { id: uiRegistryPlugin.manifest.id, protected: true },
+          { id: routerRuntimePlugin.manifest.id, protected: true },
+          { id: i18nRegistryPlugin.manifest.id, protected: true },
+          { id: storageRuntimePlugin.manifest.id, protected: true },
+          { id: pluginManagerPlugin.manifest.id, protected: true },
+          ...features.map((item) => ({
+            id: item.plugin.manifest.id,
+            ...(item.isProtected ? { protected: true } : {}),
+          })),
+        ],
+        plugins: [
+          slotRegistryPlugin,
+          uiRegistryPlugin,
+          routerRuntimePlugin,
+          i18nRegistryPlugin,
+          storageRuntimePlugin,
+          pluginManagerPlugin,
+          ...features.map((item) => item.plugin),
+        ],
+      }
+    }
+
+    const encoder = new TextEncoder()
+    const externalZip = zipSync({
+      "manifest.json": encoder.encode(
+        JSON.stringify({
+          id: "community.pinned-ext",
+          name: "外部插件 A",
+          version: "1.0.0",
+          apiVersion: 1,
+          kind: "feature",
+          entry: "index.js",
+          categories: ["general"],
+        })
+      ),
+      "index.js": encoder.encode("export default { apply() {} }\n"),
+    })
+
+    const createHost = () => {
+      const { compositionPlugins, plugins } = makeInstalledPlugins()
+      return new PluginHost(
+        {
+          appVersion: "0.17.0",
+          appBuild: "b1",
+          composition: {
+            id: "test.pm.installed-fold",
+            version: 1,
+            defaults: {},
+            plugins: compositionPlugins,
+          },
+          plugins,
+        },
+        {
+          platformModules: { "@orahako/sdk": SdkNamespace },
+          packages: new PluginPackageStore({ backend }),
+        }
+      )
+    }
+
+    const host1 = createHost()
+    const dom1 = mountDom({ mobile: true })
+
+    try {
+      await host1.bootstrap()
+      const pkgRuntime = host1.runtime.context.get("packageRuntime")!
+      await pkgRuntime.installPackage!(externalZip)
+
+      const pageEntry = host1.ui!.findPage("orahako.plugin-manager", "plugins")!
+      await dom1.render(
+        <DialogScopeProvider container={dom1.container as never} scopedModal>
+          <ContributionOutlet entry={pageEntry} slots={host1.slots} i18n={host1.i18n} />
+        </DialogScopeProvider>
+      )
+
+      const generalGroup = () =>
+        dom1.container.findAll((node) => node.attributes.get("data-plugin-group") === "general")[0]!
+
+      await vi.waitFor(() => {
+        expect(generalGroup()).toBeDefined()
+        expect(
+          generalGroup().findAll((node) => node.attributes.has("data-plugin-detail")).length
+        ).toBe(3)
+      })
+
+      // Top 3 visible items on mobile: external plugin first, then the two toggleable built-ins.
+      const visibleIds = generalGroup()
+        .findAll((node) => node.attributes.has("data-plugin-detail"))
+        .map((node) => node.attributes.get("data-plugin-detail"))
+      expect(visibleIds).toEqual(["community.pinned-ext", "builtin.toggle-1", "builtin.toggle-2"])
+
+      // Expand remaining items in the group.
+      const expandGroupBtn = generalGroup().findAll(
+        (node) => node.attributes.get("data-installed-group-toggle") === "general"
+      )[0]!
+      expect(expandGroupBtn.textContent).toContain("展开其余 3 个插件")
+      await act(async () => {
+        const onClick = findReactProps(expandGroupBtn).onClick as (() => void) | undefined
+        onClick?.()
+      })
+
+      expect(
+        generalGroup().findAll((node) => node.attributes.has("data-plugin-detail")).length
+      ).toBe(6)
+      const collapseGroupBtn = generalGroup().findAll(
+        (node) => node.attributes.get("data-installed-group-toggle") === "general"
+      )[0]!
+      expect(collapseGroupBtn.textContent).toContain("收起")
+
+      // Collapse the entire category via its header toggle and verify state & persistence.
+      const categoryToggle = generalGroup().findAll(
+        (node) => node.attributes.get("data-installed-category-toggle") === "general"
+      )[0]!
+      expect(categoryToggle.textContent).toContain("6")
+      expect(categoryToggle.attributes.get("aria-expanded")).toBe("true")
+
+      await act(async () => {
+        const onClick = findReactProps(categoryToggle).onClick as (() => void) | undefined
+        onClick?.()
+      })
+
+      expect(
+        generalGroup()
+          .findAll((node) => node.attributes.get("data-installed-category-toggle") === "general")[0]
+          ?.attributes.get("aria-expanded")
+      ).toBe("false")
+      expect(
+        generalGroup().findAll((node) => node.attributes.has("data-plugin-detail")).length
+      ).toBe(0)
+    } finally {
+      await dom1.unmount()
+      host1.dispose()
+    }
+
+    // Remount with the same storage to verify collapsed state persisted.
+    const host2 = createHost()
+    const dom2 = mountDom({ mobile: true })
+
+    try {
+      await host2.bootstrap()
+      const pageEntry2 = host2.ui!.findPage("orahako.plugin-manager", "plugins")!
+      await dom2.render(
+        <DialogScopeProvider container={dom2.container as never} scopedModal>
+          <ContributionOutlet entry={pageEntry2} slots={host2.slots} i18n={host2.i18n} />
+        </DialogScopeProvider>
+      )
+
+      const generalGroup2 = () =>
+        dom2.container.findAll((node) => node.attributes.get("data-plugin-group") === "general")[0]!
+
+      await vi.waitFor(() => {
+        expect(generalGroup2()).toBeDefined()
+      })
+      const categoryToggle2 = generalGroup2().findAll(
+        (node) => node.attributes.get("data-installed-category-toggle") === "general"
+      )[0]!
+      expect(categoryToggle2.attributes.get("aria-expanded")).toBe("false")
+      expect(
+        generalGroup2().findAll((node) => node.attributes.has("data-plugin-detail")).length
+      ).toBe(0)
+
+      // Expand category again.
+      await act(async () => {
+        const onClick = findReactProps(categoryToggle2).onClick as (() => void) | undefined
+        onClick?.()
+      })
+      expect(
+        generalGroup2()
+          .findAll((node) => node.attributes.get("data-installed-category-toggle") === "general")[0]
+          ?.attributes.get("aria-expanded")
+      ).toBe("true")
+      expect(
+        generalGroup2().findAll((node) => node.attributes.has("data-plugin-detail")).length
+      ).toBe(3)
+    } finally {
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+      await dom2.unmount()
+      host2.dispose()
+    }
+  })
 })

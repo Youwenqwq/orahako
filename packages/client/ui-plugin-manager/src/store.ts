@@ -5,6 +5,7 @@ export interface PluginManagerPreferencesState {
   readonly lastUpdateCheck: number
   readonly showSystemPlugins: boolean
   readonly skipSideloadWarning: boolean
+  readonly collapsedInstalledCategories: readonly string[]
 }
 
 const initialPreferences = (): PluginManagerPreferencesState => ({
@@ -12,6 +13,7 @@ const initialPreferences = (): PluginManagerPreferencesState => ({
   lastUpdateCheck: 0,
   showSystemPlugins: false,
   skipSideloadWarning: false,
+  collapsedInstalledCategories: [],
 })
 
 export const pluginManagerPreferencesStore = defineStore({
@@ -41,6 +43,17 @@ export const pluginManagerPreferencesStore = defineStore({
       ctx.set((prev) =>
         prev.skipSideloadWarning === skipSideloadWarning ? prev : { ...prev, skipSideloadWarning }
       )
+    },
+    toggleInstalledCategoryCollapsed(ctx, categoryId: string) {
+      ctx.set((prev) => {
+        const exists = prev.collapsedInstalledCategories.includes(categoryId)
+        return {
+          ...prev,
+          collapsedInstalledCategories: exists
+            ? prev.collapsedInstalledCategories.filter((id) => id !== categoryId)
+            : [...prev.collapsedInstalledCategories, categoryId],
+        }
+      })
     },
   },
 })
