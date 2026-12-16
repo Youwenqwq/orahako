@@ -52,7 +52,44 @@ export interface UpdateCheckOptions {
   readonly channel?: UpdateChannel
 }
 
+export interface HarmonyInstallerInfo {
+  readonly status:
+    "ready" | "missing" | "unavailable" | "unknown" | "unsupported" | "disabled" | "denied"
+  readonly enabled: boolean
+  readonly permission: "unknown" | "granted" | "denied"
+  readonly diagnostic?: string
+  readonly version: string
+  readonly builtinVersion: string
+}
+
+export type HapRequest = { mode: "test" } | { mode: "update"; info: UpdateInfo }
+export type HapAction = "save" | "install"
+export interface HapResult {
+  readonly status:
+    | "installed"
+    | "saved"
+    | "cancelled"
+    | "unavailable"
+    | "launchFailed"
+    | "unconfirmed"
+    | "failed"
+    | "downloadFailed"
+    | "invalidAsset"
+    | "missingAsset"
+    | "saveFailed"
+    | "busy"
+    | "noUpdate"
+  readonly message?: string
+}
+
 export interface PluginUpdateService {
+  setHarmonyInstallerEnabled(enabled: boolean): Promise<HarmonyInstallerInfo>
+  getHarmonyInstallerInfo(): Promise<HarmonyInstallerInfo>
+  deliverHap(
+    request: HapRequest,
+    action: HapAction,
+    onProgress: (percent: number) => void
+  ): Promise<HapResult>
   getMirrors(): readonly UpdateMirror[]
   checkForUpdate(options?: UpdateCheckOptions): Promise<UpdateInfo>
   downloadAndApply(info: UpdateInfo, onProgress?: (percent: number) => void): Promise<void>

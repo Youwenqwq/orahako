@@ -573,6 +573,104 @@ describe("@orahako/ui-updater", () => {
     })
   })
 
+  function harmonyUpdater(
+    status: string,
+    methods = ["getDebugInstallerInfo", "installHarmonyUpdate", "testHarmonyInstaller"]
+  ) {
+    const invoke = vi.fn(async (_id: string, method: string) =>
+      method === "getDebugInstallerInfo"
+        ? { status, version: "0.1.2", builtinVersion: "1.0.0" }
+        : { status: "cancelled" }
+    )
+    const service = new ConfiguredUpdateService({
+      currentVersion: "1.0.0",
+      manifestUrl: "https://orahako.example.test/api/version",
+      native: {
+        isNative: true,
+        platform: "harmony",
+        capabilities: {
+          list: () => [
+            {
+              id: "native.ota",
+              version: 1,
+              methods,
+            },
+          ],
+          has: () => true,
+          acquire: async () => async () => {},
+          invoke: invoke as PluginNativeService["capabilities"]["invoke"],
+        },
+      },
+    })
+    return { service, invoke }
+  }
+
+  it.each([["download", "setNext"], ["getDebugInstallerInfo"]].map((methods) => ({ methods })))(
+    "keeps the release page available without invoking missing shell methods ($methods)",
+    async ({ methods }) => {
+      const { service, invoke } = harmonyUpdater("ready", methods)
+      const releaseUrl = "https://github.com/Youwenqwq/orahako/releases/tag/v1.1.0"
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () =>
+          jsonResponse({ webVersion: "1.1.0", minHarmonyVersionCode: 101, releaseUrl })
+        )
+      )
+      expect(await service.checkForUpdate()).toMatchObject({
+        shellUpdateRequired: true,
+        releaseUrl,
+      })
+      expect(await service.getHarmonyInstallerInfo()).toMatchObject({ status: "unsupported" })
+      expect(invoke).not.toHaveBeenCalled()
+    }
+  )
+
+  it("allows a same-release download only through the explicit Harmony installer test", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ webVersion: "1.0.0", minHarmonyVersionCode: 100 }))
+    )
+    const { service, invoke } = harmonyUpdater("ready")
+    const info = await service.checkForUpdate()
+    expect(info.shellUpdateRequired).toBe(false)
+    await expect(
+      service.deliverHap({ mode: "update", info }, "install", vi.fn())
+    ).resolves.toMatchObject({ status: "noUpdate" })
+    expect(invoke).not.toHaveBeenCalled()
+    await expect(service.deliverHap({ mode: "test" }, "install", vi.fn())).resolves.toMatchObject({
+      status: "cancelled",
+    })
+    expect(invoke).toHaveBeenLastCalledWith("native.ota", "testHarmonyInstaller", {
+      action: "install",
+    })
+  })
+
+  it.each(["unknown", "unavailable", "missing", "disabled", "denied"])(
+    "allows saving only when installer status is %s",
+    async (status) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => jsonResponse({ webVersion: "1.1.0", minHarmonyVersionCode: 101 }))
+      )
+      const { service, invoke } = harmonyUpdater(status)
+      const info = await service.checkForUpdate()
+      expect(invoke).not.toHaveBeenCalled()
+      await expect(
+        service.deliverHap({ mode: "update", info }, "install", vi.fn())
+      ).resolves.toMatchObject({ status: "unavailable" })
+      expect(invoke).toHaveBeenCalledExactlyOnceWith(
+        "native.ota",
+        "getDebugInstallerInfo",
+        undefined
+      )
+      await service.deliverHap({ mode: "update", info }, "save", vi.fn())
+      expect(invoke).toHaveBeenLastCalledWith("native.ota", "installHarmonyUpdate", {
+        action: "save",
+        version: "1.1.0",
+      })
+    }
+  )
+
   it("gates Web OTA on HarmonyOS when minHarmonyVersionCode exceeds installed build", async () => {
     const fetchMock = vi.fn()
     vi.stubGlobal("fetch", fetchMock)
@@ -660,7 +758,7 @@ describe("@orahako/ui-updater", () => {
     })
   })
 
-  it("notifies native.ota@1 on native startup, provides updater service, and contributes overlay/settings/about slots", async () => {
+  it.each(["android", "harmony"])("registers %s updater slots", async (platform) => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
@@ -693,7 +791,7 @@ describe("@orahako/ui-updater", () => {
       apply(ctx) {
         const nativeService: PluginNativeService = {
           isNative: true,
-          platform: "android",
+          platform,
           capabilities: {
             list: () => [
               { id: "native.files", version: 1, methods: ["downloadApk", "installApk"] },
@@ -772,23 +870,34 @@ describe("@orahako/ui-updater", () => {
 
       await updater.resetToBuiltin()
       expect(invokeSpy).toHaveBeenCalledWith("native.ota", "reset", undefined)
-      const apkInfo = await updater.checkForUpdate()
-      expect(apkInfo.apkUpdateAvailable).toBe(true)
-      expect(apkInfo.version).toBe("1.3.0")
-      expect(apkInfo.apkChecksum).toBe(APK_SHA)
+      if (platform === "android") {
+        const apkInfo = await updater.checkForUpdate()
+        expect(apkInfo.apkUpdateAvailable).toBe(true)
+        expect(apkInfo.version).toBe("1.3.0")
+        expect(apkInfo.apkChecksum).toBe(APK_SHA)
 
-      await updater.downloadApkInApp(apkInfo)
-      await updater.installDownloadedApk()
-      expect(invokeSpy).toHaveBeenCalledWith("native.files", "downloadApk", {
-        url: "https://downloads.example.test/app-1.3.0.apk",
-        sha256: APK_SHA,
-      })
-      expect(invokeSpy).toHaveBeenCalledWith("native.files", "installApk", {
-        path: "/cache/app-1.3.0.apk",
-      })
-
+        await updater.downloadApkInApp(apkInfo)
+        await updater.installDownloadedApk()
+        expect(invokeSpy).toHaveBeenCalledWith("native.files", "downloadApk", {
+          url: "https://downloads.example.test/app-1.3.0.apk",
+          sha256: APK_SHA,
+        })
+        expect(invokeSpy).toHaveBeenCalledWith("native.files", "installApk", {
+          path: "/cache/app-1.3.0.apk",
+        })
+      }
       const slots = runtime.context.get("slots") as PluginSlotRegistry
       const i18n = runtime.context.get("i18n") as PluginI18nRegistry
+      slots.declare({ name: "debug.panels", kind: "list" })
+      expect(slots.select("debug.panels")).toHaveLength(platform === "harmony" ? 1 : 0)
+      if (platform === "harmony") {
+        const panel = slots.select("debug.panels")[0]!
+        const html = renderToStaticMarkup(
+          <ContributionOutlet entry={panel} slots={slots} i18n={i18n} />
+        )
+        expect(html).toContain("鸿蒙安装调试")
+        expect(html).toContain("下载并测试安装")
+      }
       slots.declare({ name: "shell.overlay", kind: "list" })
       slots.declare({ name: "settings.general", kind: "list" })
       slots.declare({ name: "about.extra", kind: "list" })
@@ -797,7 +906,17 @@ describe("@orahako/ui-updater", () => {
       const aboutEntry = slots.select("about.extra")[0]!
       expect(overlayEntry).toBeDefined()
       expect(aboutEntry).toBeDefined()
-      expect(slots.select("settings.general")).toHaveLength(0)
+      slots.declare({ name: "onboarding.permissions", kind: "list" })
+      for (const slot of ["settings.general", "onboarding.permissions"] as const) {
+        expect(slots.select(slot)).toHaveLength(platform === "harmony" ? 1 : 0)
+        if (platform === "harmony") {
+          const entry = slots.select(slot)[0]!
+          const html = renderToStaticMarkup(
+            <ContributionOutlet entry={entry} slots={slots} i18n={i18n} />
+          )
+          expect(html).toContain("允许检测 HAP 调测助手")
+        }
+      }
 
       const aboutHtml = renderToStaticMarkup(
         <ContributionOutlet entry={aboutEntry} slots={slots} i18n={i18n} />

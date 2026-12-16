@@ -10,6 +10,10 @@ import {
   type PluginNativeService,
 } from "@orahako/sdk"
 import type {
+  HapRequest,
+  HapAction,
+  HapResult,
+  HarmonyInstallerInfo,
   PluginUpdateService,
   UpdateApkVariant,
   UpdateChannel,
@@ -227,6 +231,7 @@ export class ConfiguredUpdateService implements PluginUpdateService {
   private readonly memory = new Map<string, string>()
   private readonly now: () => number
   private lastDownloadedApkPath: string | null = null
+  private deliveringHap = false
   private disposed = false
 
   constructor({
@@ -373,6 +378,83 @@ export class ConfiguredUpdateService implements PluginUpdateService {
     return this.native
       ? this.native.capabilities.invoke<T>("native.ota", method, payload)
       : invokeNativeCapability<T>("native.ota", method, payload)
+  }
+
+  private supportsHap(method: string): boolean {
+    return (
+      !this.disposed &&
+      this.isHarmonyUpdatePlatform() &&
+      Boolean(
+        this.native?.capabilities
+          .list()
+          .some(
+            (capability) => capability.id === "native.ota" && capability.methods.includes(method)
+          )
+      )
+    )
+  }
+
+  async setHarmonyInstallerEnabled(enabled: boolean): Promise<HarmonyInstallerInfo> {
+    return this.invokeOta<HarmonyInstallerInfo>("setDebugInstallerEnabled", { enabled })
+  }
+
+  async getHarmonyInstallerInfo(): Promise<HarmonyInstallerInfo> {
+    const empty = {
+      version: "",
+      builtinVersion: "",
+      enabled: false,
+      permission: "unknown",
+    } as const
+    if (!this.supportsHap("getDebugInstallerInfo") || !this.supportsHap("installHarmonyUpdate")) {
+      return { ...empty, status: "unsupported" }
+    }
+    try {
+      return await this.invokeOta<HarmonyInstallerInfo>("getDebugInstallerInfo")
+    } catch {
+      return { ...empty, status: "unknown" }
+    }
+  }
+
+  async deliverHap(
+    request: HapRequest,
+    action: HapAction,
+    onProgress: (percent: number) => void
+  ): Promise<HapResult> {
+    if (this.deliveringHap) return { status: "busy" }
+    if (
+      request.mode === "update" &&
+      (!request.info.shellUpdateRequired || !valid(request.info.version))
+    ) {
+      return { status: "noUpdate" }
+    }
+    const method = request.mode === "test" ? "testHarmonyInstaller" : "installHarmonyUpdate"
+    if (!this.supportsHap(method)) return { status: "unavailable" }
+    this.deliveringHap = true
+    try {
+      if (action === "install" && (await this.getHarmonyInstallerInfo()).status !== "ready") {
+        return { status: "unavailable" }
+      }
+      const listener = await onNativeCapabilityEvent<{ percent: number }>(
+        "native.ota",
+        "hapProgress",
+        (data) => {
+          if (!this.disposed) onProgress(data.percent)
+        }
+      )
+      try {
+        if (this.disposed) return { status: "cancelled" }
+        return await this.invokeOta<HapResult>(
+          method,
+          request.mode === "test" ? { action } : { action, version: request.info.version }
+        )
+      } finally {
+        await listener.remove()
+      }
+    } catch {
+      return { status: action === "install" ? "unconfirmed" : "saveFailed" }
+    } finally {
+      this.deliveringHap = false
+    }
   }
 
   async notifyAppReady(): Promise<void> {

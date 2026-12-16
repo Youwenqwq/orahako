@@ -11,11 +11,13 @@ export async function exportFileWithPicker(
   context: common.UIAbilityContext,
   sourcePath: string,
   fileName: string,
+  allowCancel: boolean = false,
 ): Promise<string> {
   const options = new picker.DocumentSaveOptions()
   options.newFileNames = [fileName]
   const separator = fileName.lastIndexOf('.')
-  if (separator > 0 && separator < fileName.length - 1) {
+  // A release HAP already has a complete filename. Do not ask the picker to infer a suffix.
+  if (!fileName.endsWith('.hap') && separator > 0 && separator < fileName.length - 1) {
     const extension = fileName.substring(separator + 1)
     options.fileSuffixChoices = [`${extension.toUpperCase()}|${extension}`]
   }
@@ -23,6 +25,7 @@ export async function exportFileWithPicker(
   try {
     const uris = await new picker.DocumentViewPicker(context).save(options)
     const targetUri = uris[0]
+    if (!targetUri && allowCancel) return ''
     if (!targetUri) throw new Error('No destination was selected')
     target = fileIo.openSync(targetUri, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC)
     await fileIo.copyFile(sourcePath, target.fd)

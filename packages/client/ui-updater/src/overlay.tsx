@@ -14,6 +14,7 @@ import {
   markdownComponents,
   Progress,
 } from "@orahako/ui-primitives"
+import { HapActions } from "./hap-actions"
 import type { UpdaterDictionary } from "./dictionary"
 import type { UpdaterRuntimeStore } from "./store"
 
@@ -43,7 +44,8 @@ export const UpdaterOverlay: SlotComponent<UpdaterOverlayProps> = (props) => {
   const isApk = updateInfo?.apkUpdateAvailable ?? false
   const isShellUpdate = !isApk && (updateInfo?.shellUpdateRequired ?? false)
   const isWebBundle = !isApk && !isShellUpdate && (updateInfo?.available ?? false)
-  const isBusy = phase === "downloading" || phase === "installing"
+  const [hapBusy, setHapBusy] = useState(false)
+  const isBusy = hapBusy || phase === "downloading" || phase === "installing"
   const canShowDialog = showDialog && updateInfo !== null && (isApk || isShellUpdate || isWebBundle)
 
   const handleClose = useCallback(() => {
@@ -159,24 +161,16 @@ export const UpdaterOverlay: SlotComponent<UpdaterOverlayProps> = (props) => {
 
         <DialogFooter>
           {isShellUpdate ? (
-            updateInfo?.releaseUrl ? (
-              <>
-                <Button variant="outline" onClick={handleClose}>
-                  {t("skip")}
-                </Button>
-                <Button asChild>
-                  <a
-                    href={updateInfo.releaseUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={handleClose}
-                  >
-                    {t("viewRelease")}
-                  </a>
-                </Button>
-              </>
-            ) : (
-              <Button onClick={handleClose}>{t("ok")}</Button>
+            updateInfo &&
+            canShowDialog && (
+              <HapActions
+                key={updateInfo.version}
+                t={t}
+                updater={updater}
+                request={{ mode: "update", info: updateInfo }}
+                onBusyChange={setHapBusy}
+                onClose={handleClose}
+              />
             )
           ) : (
             <>

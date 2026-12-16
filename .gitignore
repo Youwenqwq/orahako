@@ -72,6 +72,7 @@
 /harmony/**/build/
 /harmony/.hvigor/
 /harmony/oh_modules/
+/harmony/entry/src/main/resources/rawfile/orahako-release.txt
 /harmony/entry/src/main/resources/rawfile/web/
 /harmony/entry/src/main/resources/rawfile/orahako-host-bridge.js
 

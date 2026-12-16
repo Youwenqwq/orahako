@@ -5,6 +5,7 @@ import { Progress } from "@orahako/ui-primitives"
 import type { UpdateInfo, UpdateMirror } from "./contract"
 import { UpdaterAboutSection, type UpdaterAboutSectionProps } from "./controls"
 import { updaterDictionary, type UpdaterDictionary } from "./dictionary"
+import { HarmonyDebugPanel, HarmonyInstallerSetting } from "./hap-actions"
 import { UpdaterOverlay, type UpdaterOverlayProps } from "./overlay"
 import {
   createPwaController,
@@ -36,6 +37,9 @@ import {
 
 declare module "@orahako/sdk" {
   interface SlotMap {
+    "onboarding.permissions": { kind: "list"; owner: Record<string, never> }
+    "settings.general": { kind: "list"; owner: Record<string, never> }
+    "debug.panels": { kind: "list"; owner: Record<string, never> }
     "shell.overlay": { kind: "list"; owner: Record<string, never> }
     "about.extra": { kind: "list"; owner: Record<string, never> }
   }
@@ -72,6 +76,10 @@ export {
 }
 
 export type {
+  HapRequest,
+  HapAction,
+  HapResult,
+  HarmonyInstallerInfo,
   PluginUpdateService,
   UpdateApkVariant,
   UpdateChannel,
@@ -364,6 +372,35 @@ export const updaterPlugin = definePlugin<
         }
       })
       ctx.effect(() => unsubHydrated)
+    }
+
+    if (ctx.native.isNative && ctx.native.platform === "harmony") {
+      for (const slot of ["settings.general", "onboarding.permissions"] as const) {
+        ctx.slots.inject(slot, () =>
+          ctx.slots.register(
+            {
+              id: `updater-installer-${slot}`,
+              slot,
+              order: 10,
+              dictionary: updaterDictionary,
+              inject: () => ({ updater: service }),
+            },
+            HarmonyInstallerSetting
+          )
+        )
+      }
+      ctx.slots.inject("debug.panels", () =>
+        ctx.slots.register(
+          {
+            id: "updater-harmony-installer",
+            slot: "debug.panels",
+            order: 10,
+            dictionary: updaterDictionary,
+            inject: () => ({ updater: service }),
+          },
+          HarmonyDebugPanel
+        )
+      )
     }
 
     ctx.slots.inject("shell.overlay", () =>

@@ -92,7 +92,11 @@ function rejectPendingCall(callId: number, error: Error): void {
   pending.reject(error)
 }
 
-function startRawCall(method: string, payloadJson = "{}"): RawCall {
+function startRawCall(
+  method: string,
+  payloadJson = "{}",
+  timeoutMs = NATIVE_CALL_TIMEOUT_MS
+): RawCall {
   if (pendingCalls.size >= MAX_PENDING_CALLS) {
     return {
       callId: 0,
@@ -106,7 +110,7 @@ function startRawCall(method: string, payloadJson = "{}"): RawCall {
   const promise = new Promise<string>((resolve, reject) => {
     const timeout = setTimeout(() => {
       rejectPendingCall(callId, new Error(`HarmonyOS native call timed out: ${method}`))
-    }, NATIVE_CALL_TIMEOUT_MS)
+    }, timeoutMs)
     pendingCalls.set(callId, { resolve, reject, timeout })
     try {
       raw.postCall(callId, method, payloadJson, HARMONY_BRIDGE_TOKEN)
@@ -117,8 +121,8 @@ function startRawCall(method: string, payloadJson = "{}"): RawCall {
   return { callId, promise }
 }
 
-function invokeRaw(method: string, payloadJson = "{}"): Promise<string> {
-  return startRawCall(method, payloadJson).promise
+function invokeRaw(method: string, payloadJson = "{}", timeoutMs?: number): Promise<string> {
+  return startRawCall(method, payloadJson, timeoutMs).promise
 }
 
 function createAbortError(): DOMException {
@@ -384,7 +388,12 @@ export function createHarmonyHostBridge(): NativeHostBridge {
               id: options.id,
               method: options.method,
               payload: options.payload ?? {},
-            })
+            }),
+            // Includes download, signing and the user confirmation window.
+            (options.id === "native.ota" || options.id === "native.ota@1") &&
+              ["testHarmonyInstaller", "installHarmonyUpdate"].includes(options.method)
+              ? 480_000
+              : NATIVE_CALL_TIMEOUT_MS
           )
         ),
       addEventListener: (listener) => addEventListener("capabilityEvent", listener),

@@ -4,6 +4,7 @@ import { deviceInfo, zlib } from '@kit.BasicServicesKit'
 import { fileIo } from '@kit.CoreFileKit'
 import { cryptoFramework } from '@kit.CryptoArchitectureKit'
 import { rcp } from '@kit.RemoteCommunicationKit'
+import { HapDelivery } from './HapDelivery'
 import { NativeState } from '../NativeState'
 import { CapabilityDescriptor, NativeCapability, requiredString } from './NativeCapability'
 
@@ -62,9 +63,11 @@ export class OtaCapability implements NativeCapability {
   readonly descriptor: CapabilityDescriptor = {
     id: 'native.ota',
     version: 1,
-    methods: ['download', 'setNext', 'reload', 'notifyAppReady', 'reset', 'current'],
+    methods: ['download', 'setNext', 'reload', 'notifyAppReady', 'reset', 'current',
+      'getDebugInstallerInfo', 'setDebugInstallerEnabled', 'installHarmonyUpdate', 'testHarmonyInstaller'],
   }
 
+  private readonly hap: HapDelivery
   private readonly rootDir: string
   private readonly stagingDir: string
   private readonly bundlesDir: string
@@ -81,6 +84,7 @@ export class OtaCapability implements NativeCapability {
     } catch (error) {
       throw new Error(`Unable to open OTA preferences: ${String(error)}`)
     }
+    this.hap = new HapDelivery(context, this.store)
   }
 
   reconcileOnStartup(): void {
@@ -116,6 +120,14 @@ export class OtaCapability implements NativeCapability {
   }
 
   async invoke(method: string, payload: Record<string, Object>): Promise<Object> {
+    if (method === 'setDebugInstallerEnabled') {
+      const enabled = payload['enabled']
+      if (typeof enabled !== 'boolean') throw new Error('Expected boolean enabled')
+      return this.hap.setEnabled(enabled)
+    }
+    if (method === 'getDebugInstallerInfo') return this.hap.info()
+    if (method === 'installHarmonyUpdate') return this.hap.deliver(false, payload)
+    if (method === 'testHarmonyInstaller') return this.hap.deliver(true, payload)
     if (method === 'download') return this.download(payload)
     if (method === 'setNext') return this.setNext(payload)
     if (method === 'reload') return this.reload()
@@ -126,6 +138,7 @@ export class OtaCapability implements NativeCapability {
   }
 
   dispose(): void {
+    this.hap.dispose()
     this.cancelWatchdog()
   }
 

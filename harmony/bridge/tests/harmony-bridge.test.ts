@@ -169,6 +169,23 @@ describe("capabilities and native events", () => {
     await expect(Promise.all(calls)).resolves.toHaveLength(256)
   })
 
+  it("allows longer user confirmation for HAP operations only", async () => {
+    vi.useFakeTimers()
+    mocks.capabilitiesInvoke.mockReturnValue(new Promise<string>(() => {}))
+    const bridge = createHarmonyHostBridge()
+    const invoke = (method: string) =>
+      bridge.capabilities.invoke({ id: "native.ota@1", method, payload: {} })
+    const check = expect(invoke("getDebugInstallerInfo")).rejects.toThrow("timed out")
+    const pending = invoke("testHarmonyInstaller").catch(() => "timeout")
+    const settled = vi.fn()
+    void pending.then(settled)
+    await vi.advanceTimersByTimeAsync(120_000)
+    await check
+    expect(settled).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(360_000)
+    expect(settled).toHaveBeenCalledWith("timeout")
+  })
+
   it("clears an unanswered call after the fallback timeout", async () => {
     vi.useFakeTimers()
     mocks.getAppInfo.mockReturnValueOnce(new Promise<string>(() => {}))

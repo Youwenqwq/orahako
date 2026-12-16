@@ -44,6 +44,7 @@ import "./slots"
 import type { OnboardingDictionary, OnboardingStoreInstance } from "./store"
 
 export const onboardingWizardChildren = {
+  "onboarding.permissions": { kind: "list" },
   "onboarding.school.footer": { kind: "list" },
   "onboarding.step": { kind: "keyed" },
 } as const
@@ -1494,6 +1495,8 @@ export const OnboardingWizard: SlotComponent<OnboardingWizardProps> = (props) =>
                     })}
                   </div>
                 )}
+
+                {!preview && renderSlot("onboarding.permissions")}
 
                 <div className="mt-8 flex items-center gap-3">
                   <Button

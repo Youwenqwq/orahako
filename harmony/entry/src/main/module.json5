@@ -8,7 +8,11 @@
     "deliveryWithInstall": true,
     "installationFree": false,
     "pages": "$profile:main_pages",
+    "querySchemes": ["hapdebuginstaller"],
     "requestPermissions": [
+      {
+        "name": "ohos.permission.GET_BUNDLE_INFO"
+      },
       {
         "name": "ohos.permission.INTERNET"
       },

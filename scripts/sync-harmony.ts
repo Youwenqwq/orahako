@@ -1,4 +1,4 @@
-import { cp, mkdir, rm } from "node:fs/promises"
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import "./build-harmony-bridge"
@@ -10,6 +10,9 @@ const output = path.join(repoRoot, "harmony/entry/src/main/resources/rawfile/web
 
 await rm(output, { recursive: true, force: true })
 await mkdir(path.dirname(output), { recursive: true })
+// Keep the packaged release identity independent of the active OTA web bundle.
+const { version } = JSON.parse(await readFile(path.join(repoRoot, "package.json"), "utf8"))
+await writeFile(path.join(path.dirname(output), "orahako-release.txt"), version)
 await cp(source, output, {
   recursive: true,
   filter: (entry) => {

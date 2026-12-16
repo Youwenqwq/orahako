@@ -62,7 +62,7 @@
 
 ## HarmonyOS NEXT 测试包分发（本地构建）
 
-- **版本号与升级门控**：鸿蒙壳版本号独立维护于 `harmony/AppScope/app.json5`（`versionCode` / `versionName`，建议按单调递增的整数或 `major*1000000 + minor*10000 + patch*100` 编码），仅在鸿蒙原生壳发生变更时递增；`release.yml` 会自动将该 `versionCode` 同步为 `/api/version` 的 `minHarmonyVersionCode` 与 `releaseUrl`。未改壳时，Web 与插件更新可通过内置的 `native.ota@1` 直接热更新；一旦递增了鸿蒙壳 `versionCode`，旧壳检查更新时会自动拦截 OTA 并引导用户前往对应 GitHub Release 页自签或重新构建安装。
+- **版本号与升级门控**：鸿蒙壳版本号独立维护于 `harmony/AppScope/app.json5`（`versionCode` / `versionName`，建议按单调递增的整数或 `major*1000000 + minor*10000 + patch*100` 编码），仅在鸿蒙原生壳发生变更时递增；`release.yml` 会自动将该 `versionCode` 同步为 `/api/version` 的 `minHarmonyVersionCode` 与 `releaseUrl`。未改壳时，Web 与插件更新可通过内置的 `native.ota@1` 直接热更新；一旦递增了鸿蒙壳 `versionCode`，旧壳检查更新时会自动拦截 OTA。支持应用内 HAP 下载的壳按目标版本查找官方 Release 中的 `app-harmony-<version>-unsigned.hap`，检查文件大小及 SHA-256 后提供另存或调试安装。
 - **构建与上传**：本机装有 DevEco Studio / `hvigorw` 与 `gh` 时，执行：
   ```bash
   scripts/release-harmony.sh           # 仅在本地产出 app-harmony-<version>-unsigned.hap 并打印 SHA-256
