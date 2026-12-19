@@ -477,9 +477,17 @@ describe("PluginHost boot, bundles, and recovery", () => {
 
     const manifest = await packageRuntime.installPackage!(sideloadZip)
     expect(manifest).toMatchObject({ id: "ext.sideloaded", version: "1.2.3" })
-    const installed = await packageRuntime.listInstalled!()
+    const listInstalledSpy = vi.spyOn(store, "list")
+    const [installed, installedAgain] = await Promise.all([
+      packageRuntime.listInstalled!(),
+      packageRuntime.listInstalled!(),
+    ])
+    expect(listInstalledSpy).toHaveBeenCalledTimes(1)
     expect(installed).toHaveLength(1)
+    expect(installedAgain).toEqual(installed)
     expect(installed[0]?.manifest.id).toBe("ext.sideloaded")
+    await packageRuntime.listInstalled!()
+    expect(listInstalledSpy).toHaveBeenCalledTimes(1)
 
     // Failing sideload populates loadErrors()
     vi.spyOn(URL, "createObjectURL").mockImplementationOnce(() => {
@@ -506,6 +514,7 @@ describe("PluginHost boot, bundles, and recovery", () => {
     // Uninstalling ext.sideloaded resets activeShell belonging to it
     await packageRuntime.uninstall!("ext.sideloaded")
     expect(await packageRuntime.listInstalled!()).toHaveLength(0)
+    expect(listInstalledSpy).toHaveBeenCalledTimes(2)
     expect(packageRuntime.getActiveShell?.()).toBeUndefined()
 
     host.dispose()

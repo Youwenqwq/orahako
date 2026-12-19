@@ -24,6 +24,7 @@ import {
   type PluginI18nRegistryService,
   type PluginI18nService,
   type PluginHttpRegistryService,
+  type InstalledPluginSummary,
   type NetworkTaskHandle,
   type PluginManifest,
   type PluginNativeService,
@@ -330,6 +331,10 @@ export class PluginHost {
   private readonly lazyUnactivated = new Map<string, LazyDefinedPlugin>()
   private readonly activatingPlugins = new Map<string, Promise<void>>()
   private readonly installFlights = new Map<string, Promise<PluginManifest>>()
+  private installedListFlight?: Promise<readonly InstalledPluginSummary[]>
+  private installedListFlightGeneration = 0
+  private installedListGeneration = 0
+  private installedListCache?: readonly InstalledPluginSummary[]
   private readonly installingSource = createObservableSource<readonly string[]>([])
   private readonly environmentSource = createObservableSource<{
     readonly scopeId: string | null
@@ -383,7 +388,7 @@ export class PluginHost {
       nativeCapabilities: () => this.effectiveNativeCapabilities(),
       installPackage: (input: Uint8Array | ArrayBuffer | Blob) => this.install(input),
       uninstall: (id: string) => this.uninstall(id),
-      listInstalled: () => this.packages.list(),
+      listInstalled: () => this.listInstalled(),
       marketUrl: () => this.composition.market?.indexUrl,
       appVersion: () => this.appVersion,
       loadErrors: () => this.loadErrors,
@@ -489,6 +494,32 @@ export class PluginHost {
     return this.bootstrapPromise
   }
 
+  private listInstalled(): Promise<readonly InstalledPluginSummary[]> {
+    if (this.installedListCache) return Promise.resolve(this.installedListCache)
+
+    const generation = this.installedListGeneration
+    const existing = this.installedListFlight
+    if (existing && this.installedListFlightGeneration === generation) return existing
+
+    const pending = this.packages
+      .list()
+      .then((installed) => {
+        if (this.installedListGeneration === generation) this.installedListCache = installed
+        return installed
+      })
+      .finally(() => {
+        if (this.installedListFlight === pending) this.installedListFlight = undefined
+      })
+    this.installedListFlightGeneration = generation
+    this.installedListFlight = pending
+    return pending
+  }
+
+  private invalidateInstalledList(): void {
+    this.installedListGeneration += 1
+    this.installedListCache = undefined
+  }
+
   async install(
     input: PluginPackageInput,
     expectedSha256?: string,
@@ -507,9 +538,11 @@ export class PluginHost {
       throw new Error(`External plugin cannot shadow a composition module: ${manifest.id}`)
     }
     this.assertAppCompatible(manifest)
+    this.invalidateInstalledList()
     const previousSnapshot = await this.packages.read(manifest.id)
     const wasDisabled = this.preferences.isPluginDisabled(manifest.id)
     const snapshot = await this.packages.install(bytes)
+    this.invalidateInstalledList()
     this.preferences.setPluginDisabled(snapshot.manifest.id, false)
     try {
       await this.load(snapshot.manifest.id, true)
@@ -619,6 +652,7 @@ export class PluginHost {
   async uninstall(id: string): Promise<void> {
     const snapshot = await this.packages.read(id)
     if (!snapshot) throw new Error(`External plugin not found: ${id}`)
+    this.invalidateInstalledList()
     const registeredRoutes = new Set<string>()
     for (const page of this.ui?.getSnapshot().pages ?? []) {
       if (page.pluginId === id && page.route !== undefined) registeredRoutes.add(page.route)
@@ -645,6 +679,7 @@ export class PluginHost {
       this.preferences.setStartupPage(undefined)
     }
     await this.packages.remove(id)
+    this.invalidateInstalledList()
   }
 
   suspend(id: string): void {
@@ -845,6 +880,8 @@ export class PluginHost {
         this.external.clear()
         this.hostModules?.dispose()
         this.hostModules = undefined
+        this.installedListGeneration += 1
+        this.installedListCache = undefined
       } finally {
         this.packages.close()
       }
@@ -986,6 +1023,7 @@ export class PluginHost {
     previous: PluginPackageSnapshot | undefined,
     wasDisabled: boolean
   ): Promise<void> {
+    this.invalidateInstalledList()
     this.preferences.setPluginDisabled(id, wasDisabled)
     if (this.runtime.get(id)?.source === "external") await this.runtime.unregisterAndWait(id)
     this.external.get(id)?.dispose()
@@ -993,9 +1031,11 @@ export class PluginHost {
     this.removeStyles(id)
     if (!previous) {
       await this.packages.remove(id)
+      this.invalidateInstalledList()
       return
     }
     await this.packages.restore(previous)
+    this.invalidateInstalledList()
     await this.load(id, true)
     if (wasDisabled) {
       this.runtime.stop(id)
