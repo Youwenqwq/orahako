@@ -117,11 +117,11 @@ describe("plugin packaging styles", () => {
       {
         "src/index.tsx": [
           'import "./style.css"',
-          'export const layout = "bg-card/70 rounded-[13px] dark:bg-primary/50 grid-cols-[repeat(auto-fill,minmax(7rem,1fr))] data-[state=active]:animate-in data-[state=active]:fade-in data-[state=active]:slide-in-from-bottom-2"',
+          'export const layout = "bg-card/70 rounded-(--fixture-radius) dark:bg-primary/50 grid-cols-[repeat(auto-fill,minmax(7rem,1fr))] data-[state=active]:animate-in data-[state=active]:fade-in data-[state=active]:slide-in-from-bottom-2"',
           "export default null",
         ].join("\n"),
         "src/style.css": [
-          ".leaflet-pane { position: absolute; }",
+          ".leaflet-pane { position: absolute; --fixture-radius: 13px; }",
           "@keyframes plugin-pulse { to { opacity: 0.5; } }",
         ].join("\n"),
       }
@@ -134,7 +134,9 @@ describe("plugin packaging styles", () => {
 
     const utilities = read(PLUGIN_TAILWIND_STYLESHEET)
     expect(utilities).toMatch(/\.bg-card\\\/70\s*\{[^}]*var\(--card\)/)
-    expect(utilities).toMatch(/\.rounded-\\\[13px\\\]\s*\{[^}]*border-radius:\s*13px/)
+    expect(utilities).toMatch(
+      /\.rounded-\\\(--fixture-radius\\\)\s*\{[^}]*border-radius:\s*var\(--fixture-radius\)/
+    )
     expect(utilities).toMatch(
       /grid-template-columns:\s*repeat\(auto-fill,\s*minmax\(7rem,\s*1fr\)\)/
     )
