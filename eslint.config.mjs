@@ -16,6 +16,7 @@ const eslintConfig = defineConfig([
     "**/dist/**",
     "android/app/build/**",
     "android/app/src/main/assets/public/**",
+    "android/app/src/main/assets/**/*.js",
     "android/app/src/benchmark/**",
     "harmony/**/build/**",
     "harmony/entry/src/main/resources/rawfile/web/**",

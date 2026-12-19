@@ -546,7 +546,7 @@ function readyQuery<T>(data: T) {
   }
 }
 
-function idleQuery<T>() {
+function idleQuery() {
   return {
     status: "idle" as const,
     data: undefined,
@@ -559,9 +559,9 @@ function idleQuery<T>() {
   }
 }
 
-function loadingQuery<T>() {
+function loadingQuery() {
   return {
-    ...idleQuery<T>(),
+    ...idleQuery(),
     status: "loading" as const,
     isLoading: true,
   }
@@ -2042,9 +2042,9 @@ describe("computeClassAlarms & ClassReminderAndWidgetController", () => {
       useCustomizationsHydrated: () => true,
       useScheduleState: () => ({ entries: [examEntry], allEntries: [examEntry], sources: [] }),
       useSchedule: () => readyQuery<Course[]>([]),
-      useCurrentWeek: () => idleQuery<CurrentWeek>(),
-      useTermCalendar: () => idleQuery<TermCalendar>(),
-      usePeriods: () => idleQuery<ClassPeriod[]>(),
+      useCurrentWeek: () => idleQuery(),
+      useTermCalendar: () => idleQuery(),
+      usePeriods: () => idleQuery(),
       scheduleHref: "/?route=schedule",
       openSchedule: vi.fn(),
       routeHref: (route: string) => `/?route=${route}`,
@@ -2095,7 +2095,7 @@ describe("computeClassAlarms & ClassReminderAndWidgetController", () => {
     const currentWeekLoadingProps = {
       ...baseProps,
       useProvider: () => providerSnapshot({ getCurrentWeek: async () => sampleWeek }),
-      useCurrentWeek: () => loadingQuery<CurrentWeek>(),
+      useCurrentWeek: () => loadingQuery(),
     }
     expect(renderToStaticMarkup(<ProgressComp {...currentWeekLoadingProps} />)).toContain(
       "正在加载"
@@ -2105,7 +2105,7 @@ describe("computeClassAlarms & ClassReminderAndWidgetController", () => {
     const calendarLoadingProps = {
       ...baseProps,
       useProvider: () => providerSnapshot({ getTermCalendar: async () => sampleCalendar }),
-      useTermCalendar: () => loadingQuery<TermCalendar>(),
+      useTermCalendar: () => loadingQuery(),
     }
     expect(renderToStaticMarkup(<ProgressComp {...calendarLoadingProps} />)).toContain("正在加载")
     expect(renderToStaticMarkup(<TodayComp {...calendarLoadingProps} />)).toContain("正在加载")

@@ -300,7 +300,8 @@ describe("plugin packaging styles", () => {
     expect(matched.issues).toEqual([])
     expect(matched.checked).toHaveLength(1)
 
-    const { customHosts: _omitted, ...driftedRelease } = release
+    const driftedRelease = { ...release }
+    Reflect.deleteProperty(driftedRelease, "customHosts")
     const drifted = await verifyMarketIndexAgainstPackages(
       {
         schemaVersion: 1,
