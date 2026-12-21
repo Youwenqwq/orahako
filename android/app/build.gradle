@@ -31,7 +31,7 @@ android {
         applicationId "me.uwen.orahako"
         minSdk rootProject.ext.minSdkVersion
         targetSdk rootProject.ext.targetSdkVersion
-        versionName "1.7.0-alpha.18"
+        versionName "1.7.0-alpha.19"
         def versionMatcher = versionName =~ /^(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+))?$/
         if (!versionMatcher.matches()) {
             throw new GradleException("Invalid versionName: ${versionName}")
