@@ -11,7 +11,9 @@ export {
 } from "./haptics"
 export {
   ImageSaveProvider,
+  canSaveImageInBrowser,
   saveImageInBrowser,
+  useCanSaveImage,
   useImageSave,
   useSaveImage,
   type FetchImageHandler,

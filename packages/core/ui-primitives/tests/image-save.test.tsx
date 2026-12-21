@@ -2,7 +2,9 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   ImageSaveProvider,
+  canSaveImageInBrowser,
   saveImageInBrowser,
+  useCanSaveImage,
   useImageSave,
   useSaveImage,
   type SaveImageHandler,
@@ -80,6 +82,55 @@ describe("ImageSaveProvider and hooks", () => {
     const result = await captured!(new Blob(["ok"], { type: "image/png" }), "poster.png")
     expect(result).toEqual({ status: "saved" })
     expect(nativeSave).toHaveBeenCalledTimes(1)
+  })
+  it("reports canSaveImage as true when a host-supplied saveImage handler is provided", () => {
+    vi.stubGlobal("window", undefined)
+    vi.stubGlobal("navigator", undefined)
+    vi.stubGlobal("document", undefined)
+    const nativeSave: SaveImageHandler = vi.fn(async () => ({ status: "saved" as const }))
+    let canSave: boolean | undefined
+
+    function Consumer() {
+      canSave = useCanSaveImage()
+      return null
+    }
+
+    renderToStaticMarkup(
+      <ImageSaveProvider saveImage={nativeSave}>
+        <Consumer />
+      </ImageSaveProvider>
+    )
+
+    expect(canSave).toBe(true)
+  })
+})
+
+describe("canSaveImageInBrowser", () => {
+  it("returns false when neither share nor DOM download APIs exist", () => {
+    vi.stubGlobal("window", undefined)
+    vi.stubGlobal("navigator", undefined)
+    vi.stubGlobal("document", undefined)
+
+    expect(canSaveImageInBrowser()).toBe(false)
+  })
+
+  it("returns true when DOM download APIs exist", () => {
+    stubDownloadDom()
+
+    expect(canSaveImageInBrowser()).toBe(true)
+  })
+
+  it("returns true on touch devices with navigator.share and File", () => {
+    vi.stubGlobal("window", {
+      matchMedia: () => ({ matches: true }),
+    })
+    vi.stubGlobal("navigator", {
+      userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)",
+      share: vi.fn(async () => {}),
+    })
+    vi.stubGlobal("document", undefined)
+
+    expect(canSaveImageInBrowser()).toBe(true)
   })
 })
 

@@ -66,11 +66,35 @@ function isAbortError(error: unknown): boolean {
 }
 
 /**
+ * Returns whether the current browser environment can attempt to save an image
+ * via the Web Share API (`navigator.share({ files })`) on touch devices or via
+ * `<a download>` with ObjectURL.
+ */
+export function canSaveImageInBrowser(): boolean {
+  if (
+    isTouchDevice() &&
+    typeof navigator !== "undefined" &&
+    typeof navigator.share === "function" &&
+    typeof File !== "undefined"
+  ) {
+    return true
+  }
+  return (
+    typeof document !== "undefined" &&
+    typeof URL !== "undefined" &&
+    typeof URL.createObjectURL === "function"
+  )
+}
+
+/**
  * Default Web image save implementation:
  * - On touch/mobile devices, prefers the Web Share API (`navigator.share({ files })`) so users can
  *   save directly to their photo library, returning `cancelled` on user dismissal and falling back
  *   to `<a download>` when sharing is unavailable or gesture activation has expired.
  * - On desktop browsers, triggers `<a download>` directly with delayed ObjectURL revocation.
+ *
+ * Note: on iOS WebKit, `<a download>` for a Blob saves to the Files app rather than Photos; if a
+ * plugin specifically targets "Save to Photos", it can show a long-press hint when falling back.
  */
 export async function saveImageInBrowser(image: Blob, fileName?: string): Promise<SaveImageResult> {
   const mimeType = resolveMimeType(image, fileName)
@@ -134,11 +158,15 @@ export async function saveImageInBrowser(image: Blob, fileName?: string): Promis
 export interface ImageSaveContextValue {
   readonly saveImage: SaveImageHandler
   readonly fetchImage: FetchImageHandler | null
+  readonly canSaveImage: boolean
 }
 
 const DEFAULT_IMAGE_SAVE_CONTEXT: ImageSaveContextValue = {
   saveImage: saveImageInBrowser,
   fetchImage: null,
+  get canSaveImage() {
+    return canSaveImageInBrowser()
+  },
 }
 
 const ImageSaveContext = React.createContext<ImageSaveContextValue>(DEFAULT_IMAGE_SAVE_CONTEXT)
@@ -154,6 +182,7 @@ export function ImageSaveProvider({ saveImage, fetchImage, children }: ImageSave
     () => ({
       saveImage: saveImage ?? saveImageInBrowser,
       fetchImage: fetchImage ?? null,
+      canSaveImage: saveImage !== undefined ? true : canSaveImageInBrowser(),
     }),
     [fetchImage, saveImage]
   )
@@ -166,4 +195,8 @@ export function useImageSave(): ImageSaveContextValue {
 
 export function useSaveImage(): SaveImageHandler {
   return React.useContext(ImageSaveContext).saveImage
+}
+
+export function useCanSaveImage(): boolean {
+  return React.useContext(ImageSaveContext).canSaveImage
 }
