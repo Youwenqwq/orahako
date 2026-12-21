@@ -132,7 +132,7 @@ class GeolocationCapabilityTest {
     )
 
     @Test
-    fun registryDescribesOnlyTheBrowserCompatibleMethod() {
+    fun registryDescribesAllAlignedGeolocationMethods() {
         val registry = NativeCapabilityRegistry(
             listOf(capability(FakeHost(emptySet()), FakeLocationSource()))
         )
@@ -140,8 +140,59 @@ class GeolocationCapabilityTest {
         val descriptor = registry.describe().single()
         assertEquals("native.geolocation", descriptor.id)
         assertEquals(1, descriptor.version)
-        assertEquals(listOf("getCurrentPosition"), descriptor.methods)
+        assertEquals(
+            listOf("checkPermissions", "getCurrentPosition", "requestPermissions"),
+            descriptor.methods,
+        )
         assertEquals(emptyList<String>(), descriptor.dependencies)
+    }
+
+    @Test
+    fun checkAndRequestPermissionsReturnGrantedBoolean() {
+        val grantedRegistry = NativeCapabilityRegistry(
+            listOf(capability(FakeHost(setOf(Manifest.permission.ACCESS_COARSE_LOCATION)), FakeLocationSource()))
+        )
+        val checkGranted = RecordingResult()
+        grantedRegistry.invoke(
+            GeolocationCapability.ID,
+            GeolocationCapability.METHOD_CHECK_PERMISSIONS,
+            emptyMap(),
+            checkGranted,
+        )
+        assertEquals(mapOf("granted" to true), checkGranted.value)
+
+        val deniedRegistry = NativeCapabilityRegistry(
+            listOf(capability(FakeHost(emptySet()) { _, onResult -> onResult(false) }, FakeLocationSource()))
+        )
+        val checkDenied = RecordingResult()
+        deniedRegistry.invoke(
+            GeolocationCapability.ID,
+            GeolocationCapability.METHOD_CHECK_PERMISSIONS,
+            emptyMap(),
+            checkDenied,
+        )
+        assertEquals(mapOf("granted" to false), checkDenied.value)
+
+        val requestDenied = RecordingResult()
+        deniedRegistry.invoke(
+            GeolocationCapability.ID,
+            GeolocationCapability.METHOD_REQUEST_PERMISSIONS,
+            emptyMap(),
+            requestDenied,
+        )
+        assertEquals(mapOf("granted" to false), requestDenied.value)
+
+        val promptGrantRegistry = NativeCapabilityRegistry(
+            listOf(capability(FakeHost(emptySet()) { _, onResult -> onResult(true) }, FakeLocationSource()))
+        )
+        val requestGranted = RecordingResult()
+        promptGrantRegistry.invoke(
+            GeolocationCapability.ID,
+            GeolocationCapability.METHOD_REQUEST_PERMISSIONS,
+            emptyMap(),
+            requestGranted,
+        )
+        assertEquals(mapOf("granted" to true), requestGranted.value)
     }
 
     @Test

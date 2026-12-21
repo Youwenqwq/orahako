@@ -27,7 +27,12 @@ import type {
   StudentSignResult,
   StudentSigninStatus,
 } from "@orahako/academic-sdk"
-import { loadNativeCapabilities, type PluginNativeService, type Translator } from "@orahako/sdk"
+import {
+  NATIVE_GEOLOCATION_CAPABILITY,
+  getCurrentPosition,
+  type PluginNativeService,
+  type Translator,
+} from "@orahako/sdk"
 import {
   Badge,
   Button,
@@ -46,7 +51,7 @@ import {
 } from "@orahako/ui-primitives"
 import type { ScheduleDictionary } from "./dictionary"
 
-export const NATIVE_GEOLOCATION_CAPABILITY = "native.geolocation@1"
+export { NATIVE_GEOLOCATION_CAPABILITY }
 
 export interface GeolocationCoordinatesSnapshot {
   readonly latitude: number
@@ -69,14 +74,6 @@ export interface MobileLessonBridge {
   ): Promise<StudentSignResult>
 }
 
-interface NativePositionResult {
-  readonly coords?: {
-    readonly latitude?: number
-    readonly longitude?: number
-    readonly accuracy?: number
-  }
-}
-
 export async function resolveGeolocationCoordinates(
   native: PluginNativeService,
   options: {
@@ -84,64 +81,22 @@ export async function resolveGeolocationCoordinates(
     readonly loadCapabilities?: () => Promise<unknown>
   }
 ): Promise<GeolocationCoordinatesSnapshot> {
-  const ensureLoaded = options.loadCapabilities ?? loadNativeCapabilities
-
-  if (native.isNative) {
-    try {
-      await ensureLoaded().catch(() => {})
-      if (native.capabilities.has(NATIVE_GEOLOCATION_CAPABILITY)) {
-        const position = await native.capabilities.invoke<NativePositionResult>(
-          NATIVE_GEOLOCATION_CAPABILITY,
-          "getCurrentPosition",
-          {
-            enableHighAccuracy: true,
-            timeout: 10_000,
-            maximumAge: 0,
-          }
-        )
-        const lat = position?.coords?.latitude
-        const lng = position?.coords?.longitude
-        const acc = position?.coords?.accuracy ?? 0
-        if (
-          typeof lat === "number" &&
-          Number.isFinite(lat) &&
-          typeof lng === "number" &&
-          Number.isFinite(lng)
-        ) {
-          return { latitude: lat, longitude: lng, accuracy: Number.isFinite(acc) ? acc : 0 }
-        }
-      }
-      if (options.required) {
-        throw new Error("Location unavailable")
-      }
-    } catch (error) {
-      if (options.required) throw error
+  try {
+    const position = await getCurrentPosition(native, {
+      enableHighAccuracy: true,
+      timeout: 10_000,
+      maximumAge: 0,
+      ...(options.loadCapabilities ? { loadCapabilities: options.loadCapabilities } : {}),
+    })
+    return {
+      latitude: position.coords.latitude,
+      longitude: position.coords.longitude,
+      accuracy: position.coords.accuracy,
     }
+  } catch (error) {
+    if (options.required) throw error
     return { latitude: 0, longitude: 0, accuracy: 0 }
   }
-
-  if (typeof navigator !== "undefined" && "geolocation" in navigator && navigator.geolocation) {
-    try {
-      const browserPosition = await new Promise<GeolocationPosition>((resolve, reject) => {
-        navigator.geolocation.getCurrentPosition(resolve, reject, {
-          enableHighAccuracy: true,
-          timeout: 10_000,
-          maximumAge: 0,
-        })
-      })
-      return {
-        latitude: browserPosition.coords.latitude,
-        longitude: browserPosition.coords.longitude,
-        accuracy: browserPosition.coords.accuracy ?? 0,
-      }
-    } catch (error) {
-      if (options.required) throw error
-    }
-  } else if (options.required) {
-    throw new Error("Location unavailable")
-  }
-
-  return { latitude: 0, longitude: 0, accuracy: 0 }
 }
 
 function formatActivityDateTime(iso: string | null): string {

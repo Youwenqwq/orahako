@@ -52,6 +52,7 @@ describe("default composition", () => {
         "native.motion@1",
         "native.media-playback@1",
         "native.secure-storage@1",
+        "native.geolocation@1",
         "notifications.core@1",
         "widgets.generic@1",
         "background.tasks@1",
@@ -59,7 +60,6 @@ describe("default composition", () => {
         "calendar.sync@1",
         "widgets.schedule@1",
         "widgets.exam@1",
-        "native.geolocation@1",
       ],
       harmony: [
         "native.files@1",
@@ -69,13 +69,13 @@ describe("default composition", () => {
         "native.motion@1",
         "native.media-playback@1",
         "native.secure-storage@1",
+        "native.geolocation@1",
         "notifications.core@1",
         "widgets.generic@1",
         "reminders.classes@1",
         "calendar.sync@1",
         "widgets.schedule@1",
         "widgets.exam@1",
-        "native.geolocation@1",
       ],
     })
     const configs = new Map(composition.plugins.map(({ id, config }) => [id, config]))

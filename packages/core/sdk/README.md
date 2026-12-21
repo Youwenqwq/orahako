@@ -179,13 +179,29 @@ callback takes **no arguments** — capture `ctx` from `apply` directly. See
 primitive selection, and haptics conventions.
 
 To save a `Blob` image from a component without writing platform-specific
-fallbacks, call `useSaveImage()` from `@orahako/ui-primitives`. Native hosts
-save directly to the device gallery (`{ status: "saved" }`), while Web falls
-back automatically to `navigator.share({ files })` on touch/mobile devices
-(`{ status: "shared" }` or `{ status: "cancelled" }` when dismissed) and
-`<a download>` with delayed ObjectURL revocation on desktop or when share is
-unavailable (`{ status: "downloaded" }`, or `{ status: "unsupported" }` outside
-a DOM environment).
+fallbacks, call `useSaveImage()` from `@orahako/ui-primitives` (and check
+`useCanSaveImage()` or `canSaveImageInBrowser()` when you need capability
+detection). Native hosts save directly to the device gallery
+(`{ status: "saved" }`), while Web falls back automatically to
+`navigator.share({ files })` on touch/mobile devices (`{ status: "shared" }` or
+`{ status: "cancelled" }` when dismissed) and `<a download>` with delayed
+ObjectURL revocation on desktop or when share is unavailable
+(`{ status: "downloaded" }`, or `{ status: "unsupported" }` outside a DOM
+environment). Note that on iOS WebKit, `<a download>` saves to the Files app
+rather than Photos; plugins that specifically target "Save to Photos" should
+show a long-press hint when falling back. QR code rendering and share payload
+compression are currently left to individual plugins.
+
+For one-shot device positioning without writing platform branches, call
+`getCurrentPosition(ctx.native, options)` from `@orahako/sdk`. It uses
+`native.geolocation@1` on Android / HarmonyOS hosts (which automatically request
+runtime permissions when needed) and falls back to
+`navigator.geolocation.getCurrentPosition` on Web, normalizing errors to
+`GeolocationError` (`permission_denied`, `position_unavailable`, `timeout`,
+`unsupported`). Continuous `watch()` positioning and camera/QR scanning are not
+currently provided as host primitives; plugins that need them should use
+browser APIs (and bundle any decoder only inside that plugin) until shared
+cross-plugin demand warrants a host primitive.
 
 ## Shell replacement and host preferences
 

@@ -8,6 +8,7 @@ const SHARED_PLATFORM_NATIVE_CAPABILITIES = [
   "native.motion@1",
   "native.media-playback@1",
   "native.secure-storage@1",
+  "native.geolocation@1",
   "notifications.core@1",
   "widgets.generic@1",
 ] as const

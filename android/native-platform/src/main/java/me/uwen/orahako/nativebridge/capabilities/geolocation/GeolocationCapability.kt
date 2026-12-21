@@ -8,12 +8,14 @@ import me.uwen.orahako.nativebridge.NativeInvokeResult
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Browser-compatible current-position lookup backed by Android location
+ * Current-position lookup and permission helpers backed by Android location
  * services.
  *
- * JavaScript only sees `getCurrentPosition`. Permission prompting, provider
- * selection, the timeout and the `GeolocationPosition` JSON shape are owned
- * here; composition supplies the auditable defaults.
+ * Exposes `checkPermissions`, `requestPermissions`, and `getCurrentPosition`
+ * (aligned with HarmonyOS `native.geolocation@1`). Calling
+ * `getCurrentPosition` automatically requests runtime permissions if not yet
+ * granted; provider selection, timeouts, and the `GeolocationPosition` JSON
+ * shape are owned here.
  */
 class GeolocationCapability internal constructor(
     private val host: NativeCapabilityHost,
@@ -29,7 +31,11 @@ class GeolocationCapability internal constructor(
 
     override val id: String = ID
     override val version: Int = VERSION
-    override val methods: Set<String> = setOf(METHOD_GET_CURRENT_POSITION)
+    override val methods: Set<String> = setOf(
+        METHOD_CHECK_PERMISSIONS,
+        METHOD_REQUEST_PERMISSIONS,
+        METHOD_GET_CURRENT_POSITION,
+    )
 
     private val defaultTimeoutMillis: Long = (config["timeoutMillis"] as? Number)
         ?.toLong()
@@ -56,7 +62,25 @@ class GeolocationCapability internal constructor(
             result: NativeInvokeResult,
         ) {
             when (method) {
+                METHOD_CHECK_PERMISSIONS -> result.resolve(
+                    mapOf("granted" to hasLocationPermission()),
+                )
+                METHOD_REQUEST_PERMISSIONS -> requestPermissions(result)
                 METHOD_GET_CURRENT_POSITION -> getCurrentPosition(source, payload, result)
+            }
+        }
+
+        private fun requestPermissions(result: NativeInvokeResult) {
+            if (hasLocationPermission()) {
+                result.resolve(mapOf("granted" to true))
+                return
+            }
+            try {
+                host.requestPermissions(LOCATION_PERMISSIONS) { granted ->
+                    result.resolve(mapOf("granted" to (granted || hasLocationPermission())))
+                }
+            } catch (_: Exception) {
+                result.resolve(mapOf("granted" to hasLocationPermission()))
             }
         }
 
@@ -174,6 +198,8 @@ class GeolocationCapability internal constructor(
     companion object {
         const val ID = "native.geolocation"
         const val VERSION = 1
+        const val METHOD_CHECK_PERMISSIONS = "checkPermissions"
+        const val METHOD_REQUEST_PERMISSIONS = "requestPermissions"
         const val METHOD_GET_CURRENT_POSITION = "getCurrentPosition"
 
         /** Runtime permissions owned by this capability; no core alias is involved. */

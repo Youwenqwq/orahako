@@ -5,7 +5,6 @@ const ACADEMIC_NATIVE_CAPABILITIES = [
   "calendar.sync@1",
   "widgets.schedule@1",
   "widgets.exam@1",
-  "native.geolocation@1",
 ] as const
 
 export const academicBundle = defineBundle({
