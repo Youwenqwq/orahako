@@ -1,6 +1,6 @@
 {
   "name": "@orahako/sdk",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Public API v1 contract and runtime SDK for Orahako plugins.",
   "license": "GPL-3.0-only",
   "repository": {
