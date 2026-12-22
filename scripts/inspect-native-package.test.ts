@@ -21,7 +21,7 @@ type TextFiles = Record<string, string>
 
 function hapFiles(): TextFiles {
   return {
-    "module.json": JSON.stringify({ app: APP_IDENTITY }),
+    "module.json": JSON.stringify({ app: { ...APP_IDENTITY, buildMode: "release", debug: false } }),
     "ets/modules.abc": "compiled-hap-module",
     "resources/rawfile/web/index.html": "<h1>current</h1>",
     "resources/rawfile/web/_next/static/chunks/main.js": "console.log('hap')",
@@ -288,6 +288,20 @@ describe("native package inspection", () => {
     ["versionCode", { versionCode: 2000000 }, "HAP versionCode mismatch"],
   ])("rejects a HAP whose %s differs from app.json5", (_key, override, message) => {
     const fixture = makeFixture("hap", hapFiles(), { ...APP_IDENTITY, ...override })
+
+    expect(() => inspectFixture(fixture)).toThrow(message)
+  })
+
+  it.each([
+    ["debug buildMode", { buildMode: "debug", debug: false }, "HAP buildMode must be release"],
+    ["missing buildMode", { buildMode: undefined, debug: false }, "HAP buildMode must be release"],
+    ["debug flag", { buildMode: "release", debug: true }, "HAP must not be a debug build"],
+  ])("rejects a non-release HAP: %s", (_label, appOverride, message) => {
+    const files = hapFiles()
+    files["module.json"] = JSON.stringify({
+      app: { ...APP_IDENTITY, ...appOverride },
+    })
+    const fixture = makeFixture("hap", files)
 
     expect(() => inspectFixture(fixture)).toThrow(message)
   })

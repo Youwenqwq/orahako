@@ -83,7 +83,7 @@ export class OtaCapability implements NativeCapability {
     }
   }
 
-  reconcileOnStartup(): void {
+  async reconcileOnStartup(): Promise<void> {
     this.state = this.readState()
     const versionCode = this.installedVersionCode()
     if (versionCode !== this.state.installedVersionCode) {
@@ -91,17 +91,19 @@ export class OtaCapability implements NativeCapability {
       this.removePath(this.stagingDir)
       this.state = new OtaState()
       this.state.installedVersionCode = versionCode
-      this.saveState()
+      await this.saveStateAsync()
       NativeState.webBundleDir = null
       return
     }
 
+    this.cleanupExtractingDirectories()
+
     if (this.state.awaitingReady) {
-      this.rollback()
+      await this.rollback()
     }
 
     if (this.state.nextId.length > 0 && this.bundleExists(this.state.nextId)) {
-      this.promoteNext()
+      await this.promoteNext()
     }
 
     if (this.state.activeId.length > 0 && !this.bundleExists(this.state.activeId)) {
@@ -110,7 +112,7 @@ export class OtaCapability implements NativeCapability {
       this.state.previousId = ''
       this.state.previousVersion = 'builtin'
       this.state.awaitingReady = false
-      this.saveState()
+      await this.saveStateAsync()
     }
     NativeState.webBundleDir = this.activeDir()
   }
@@ -197,7 +199,7 @@ export class OtaCapability implements NativeCapability {
   private async reload(): Promise<ReloadResult> {
     this.cancelWatchdog()
     if (this.state.nextId.length > 0 && this.bundleExists(this.state.nextId)) {
-      await this.promoteNextAsync()
+      await this.promoteNext()
     }
     NativeState.webBundleDir = this.activeDir()
     NativeState.reloadWebView()
@@ -244,19 +246,13 @@ export class OtaCapability implements NativeCapability {
     this.state.awaitingReady = true
   }
 
-  private promoteNext(): void {
-    this.applyNextPromotion()
-    this.saveState()
-    this.armWatchdog()
-  }
-
-  private async promoteNextAsync(): Promise<void> {
+  private async promoteNext(): Promise<void> {
     this.applyNextPromotion()
     await this.saveStateAsync()
     this.armWatchdog()
   }
 
-  private rollback(): void {
+  private async rollback(): Promise<void> {
     const failedId = this.state.activeId
     const hasPrevious = this.state.previousId.length > 0 && this.bundleExists(this.state.previousId)
     this.state.activeId = hasPrevious ? this.state.previousId : ''
@@ -268,7 +264,7 @@ export class OtaCapability implements NativeCapability {
       this.removePath(`${this.bundlesDir}/${failedId}`)
       this.state.stagedBundles.delete(failedId)
     }
-    this.saveState()
+    await this.saveStateAsync()
     NativeState.webBundleDir = this.activeDir()
   }
 
@@ -277,12 +273,13 @@ export class OtaCapability implements NativeCapability {
     this.watchdog = setTimeout(() => {
       this.watchdog = -1
       if (!this.state.awaitingReady) return
-      try {
-        this.rollback()
-        NativeState.reloadWebView()
-      } catch (error) {
-        console.error(`Unable to roll back unready OTA bundle: ${String(error)}`)
-      }
+      this.rollback()
+        .then(() => {
+          NativeState.reloadWebView()
+        })
+        .catch((error: Error) => {
+          console.error(`Unable to roll back unready OTA bundle: ${String(error)}`)
+        })
     }, READY_TIMEOUT_MS)
   }
 
@@ -315,7 +312,7 @@ export class OtaCapability implements NativeCapability {
       fileIo.renameSync(temporaryDir, targetDir)
       if (!this.bundleExists(id)) throw new Error('OTA bundle missing index.html')
       this.state.stagedBundles.set(id, version)
-      this.saveState()
+      await this.saveStateAsync()
     } catch (error) {
       this.cleanupPath(temporaryDir)
       this.cleanupPath(targetDir)
@@ -415,21 +412,6 @@ export class OtaCapability implements NativeCapability {
     this.store.putSync('staged_bundles', JSON.stringify(stagedBundles))
   }
 
-  private saveState(): void {
-    try {
-      this.stageStateToPreferences()
-      if (deviceInfo.sdkApiVersion >= 14) {
-        this.store.flushSync()
-      } else {
-        this.store.flush().catch((error: Error) => {
-          console.error(`Unable to flush OTA preferences: ${error.message}`)
-        })
-      }
-    } catch (error) {
-      throw new Error(`Unable to persist OTA state: ${String(error)}`)
-    }
-  }
-
   private async saveStateAsync(): Promise<void> {
     try {
       this.stageStateToPreferences()
@@ -440,6 +422,19 @@ export class OtaCapability implements NativeCapability {
       }
     } catch (error) {
       throw new Error(`Unable to persist OTA state: ${String(error)}`)
+    }
+  }
+
+  private cleanupExtractingDirectories(): void {
+    try {
+      if (!fileIo.accessSync(this.bundlesDir)) return
+      for (const name of fileIo.listFileSync(this.bundlesDir)) {
+        if (name.endsWith('.extracting')) {
+          this.cleanupPath(`${this.bundlesDir}/${name}`)
+        }
+      }
+    } catch (error) {
+      throw new Error(`Unable to clean extracting OTA directories: ${String(error)}`)
     }
   }
 

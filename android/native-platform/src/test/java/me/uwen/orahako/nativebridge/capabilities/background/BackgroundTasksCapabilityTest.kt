@@ -104,6 +104,24 @@ class BackgroundTasksCapabilityTest {
         return resolved ?: emptyMap()
     }
 
+    private fun invokeReject(
+        registry: NativeCapabilityRegistry,
+        method: String,
+        payload: Map<String, Any?> = emptyMap(),
+    ): String {
+        var rejected: String? = null
+        registry.invoke(
+            BackgroundTasksCapability.ID,
+            method,
+            payload,
+            object : NativeInvokeResult {
+                override fun resolve(value: Any?) { fail("Expected reject for $method") }
+                override fun reject(message: String, cause: Throwable?) { rejected = message }
+            },
+        )
+        return rejected ?: error("Expected reject for $method")
+    }
+
     @Test
     fun registersRunsPausesAndClearsTasksPerPlugin() {
         val store = InMemoryStateStore()
@@ -227,5 +245,40 @@ class BackgroundTasksCapabilityTest {
         assertEquals("script-b", scripts.loadScript(keyB))
         assertEquals(true, BackgroundTaskStore.load(store, keyB)?.enabled)
         assertTrue(scheduler.cancelled.none { it == scheduler.periodic[1].workName })
+    }
+
+    @Test
+    fun rejectsInvalidPluginIdsAndAllowsIdempotentReRegistration() {
+        val store = InMemoryStateStore()
+        val scripts = InMemoryScriptStorage()
+        val scheduler = RecordingScheduler()
+        val clearedPlugins = mutableListOf<String>()
+        val capability = BackgroundTasksCapability(
+            host = UnusedHost(),
+            config = emptyMap(),
+            storeOverride = store,
+            scriptStorageOverride = scripts,
+            schedulerOverride = scheduler,
+            pluginStorageClearOverride = { clearedPlugins += it },
+        )
+        val registry = NativeCapabilityRegistry(listOf(capability))
+
+        for (badId in listOf("", " ", "../evil", "Bad_Id", "a/b", "plugin..id", ".leading")) {
+            invokeReject(
+                registry,
+                "register",
+                mapOf("taskId" to "poll", "pluginId" to badId, "script" to "x"),
+            )
+            invokeReject(registry, "unregister", mapOf("pluginId" to badId))
+            invokeReject(registry, "clearPlugin", mapOf("pluginId" to badId))
+        }
+        assertTrue(scheduler.periodic.isEmpty())
+        assertTrue(clearedPlugins.isEmpty())
+
+        val payload = mapOf("taskId" to "poll", "pluginId" to "community.alpha", "script" to "first")
+        invoke(registry, "register", payload)
+        invoke(registry, "register", payload + ("script" to "second"))
+        assertEquals("second", scripts.loadScript(BackgroundTaskKey("community.alpha", "poll")))
+        assertEquals(2, scheduler.periodic.size)
     }
 }

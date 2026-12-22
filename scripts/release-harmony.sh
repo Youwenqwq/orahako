@@ -23,6 +23,17 @@ HARMONY_VERSION_CODE="$(
 ASSET_NAME="app-harmony-${VERSION}-unsigned.hap"
 HAP_PATH="harmony/entry/build/default/outputs/default/entry-default-unsigned.hap"
 
+if [[ -n "$TAG" ]]; then
+  if [[ "$TAG" != "v${VERSION}" ]]; then
+    echo "Error: TAG ($TAG) must match v${VERSION}" >&2
+    exit 1
+  fi
+  if [[ -n "$(git status --porcelain)" ]]; then
+    echo "Error: Working tree must be clean to upload a release build" >&2
+    exit 1
+  fi
+fi
+
 echo "==> Building Web static export (v${VERSION})..."
 pnpm run build
 
@@ -30,7 +41,7 @@ echo "==> Syncing HarmonyOS host bridge and web assets..."
 pnpm run sync:harmony
 
 echo "==> Assembling HarmonyOS HAP..."
-(cd harmony && hvigorw assembleHap --no-daemon)
+(cd harmony && hvigorw assembleHap --mode module -p product=default -p buildMode=release --no-daemon)
 
 if [[ ! -f "$HAP_PATH" ]]; then
   echo "Error: unsigned HAP not found at $HAP_PATH" >&2

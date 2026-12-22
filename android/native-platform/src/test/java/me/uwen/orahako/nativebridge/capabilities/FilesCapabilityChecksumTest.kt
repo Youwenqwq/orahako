@@ -46,4 +46,17 @@ class FilesCapabilityChecksumTest {
         assertEquals(listOf(equal, older, corrupt), stale)
         assertEquals(listOf(equal, older, newer, corrupt), inspected)
     }
+
+    @Test
+    fun `isSafeFileName rejects traversal and separator characters`() {
+        assertTrue(isSafeFileName("app-update.apk"))
+        assertTrue(isSafeFileName("photo-1.png"))
+        assertFalse(isSafeFileName(""))
+        assertFalse(isSafeFileName("."))
+        assertFalse(isSafeFileName(".."))
+        assertFalse(isSafeFileName("../evil.apk"))
+        assertFalse(isSafeFileName("a..b.apk"))
+        assertFalse(isSafeFileName("sub/evil.apk"))
+        assertFalse(isSafeFileName("sub\\evil.apk"))
+    }
 }

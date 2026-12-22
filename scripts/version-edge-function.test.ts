@@ -5,6 +5,7 @@ import {
 } from "../website/edge-functions/api/announcement.js"
 import {
   onRequestGet as getVersion,
+  onRequestHead as headVersion,
   onRequestOptions as optionsVersion,
   onRequestPatch as patchVersion,
   onRequestPut as putVersion,
@@ -421,6 +422,74 @@ describe("EdgeOne /api/version Edge Function", () => {
     const manifestResponse = await getVersion({ env })
     expect(manifestResponse.status).toBe(200)
     await expect(manifestResponse.json()).resolves.toEqual({ channels: { beta: finalEntry } })
+  })
+
+  it("rejects older webVersion overwrites on PUT unless force is true", async () => {
+    const kv = createMemoryKv()
+    const env = { STATS_KV: kv, RELEASE_TOKEN: releaseToken }
+    await publishBeta(kv, { webVersion: "0.17.0-beta.2" })
+
+    const older = await publishBeta(kv, { webVersion: "0.17.0-beta.1" })
+    expect(older.status).toBe(409)
+
+    const olderPatch = await publishBeta(kv, { webVersion: "0.17.0" })
+    expect(olderPatch.status).toBe(200)
+
+    const prereleaseOlder = await publishBeta(kv, { webVersion: "0.16.9" })
+    expect(prereleaseOlder.status).toBe(409)
+
+    const forced = await publishBeta(kv, { webVersion: "0.16.0", force: true })
+    expect(forced.status).toBe(200)
+    expect(forced.status).not.toBe(409)
+    await expect(getVersion({ env }).then((r) => r.json())).resolves.toMatchObject({
+      channels: { beta: { webVersion: "0.16.0" } },
+    })
+  })
+
+  it("inherits HAP metadata on HAP-less PUT when Harmony floor does not increase", async () => {
+    const kv = createMemoryKv()
+    await publishBeta(kv, {
+      minHarmonyVersionCode: 1000000,
+      hapDownloadUrl: HAP_URL,
+      hapChecksum: HAP_SHA,
+    })
+
+    const sameFloor = await publishBeta(kv, { minHarmonyVersionCode: 1000000 })
+    expect(sameFloor.status).toBe(200)
+    const sameBody = await sameFloor.json()
+    expect(sameBody.entry).toMatchObject({ hapDownloadUrl: HAP_URL, hapChecksum: HAP_SHA })
+
+    const higherFloor = await publishBeta(kv, { minHarmonyVersionCode: 1000001 })
+    expect(higherFloor.status).toBe(200)
+    const higherBody = await higherFloor.json()
+    expect(higherBody.entry.hapDownloadUrl).toBeUndefined()
+    expect(higherBody.entry.hapChecksum).toBeUndefined()
+  })
+
+  it("supports HEAD with empty body and sanitizes 500 error responses", async () => {
+    const kv = createMemoryKv()
+    const env = { STATS_KV: kv, RELEASE_TOKEN: releaseToken }
+    const emptyHead = await headVersion({ env })
+    expect(emptyHead.status).toBe(404)
+    expect(await emptyHead.text()).toBe("")
+
+    await publishBeta(kv)
+    const head = await headVersion({ env })
+    const get = await getVersion({ env })
+    expect(head.status).toBe(get.status)
+    expect(head.headers.get("content-type")).toBe(get.headers.get("content-type"))
+    expect(await head.text()).toBe("")
+
+    const failingKv = {
+      ...kv,
+      async get() {
+        throw new Error("kv internal secret host=127.0.0.1")
+      },
+    }
+    const failed = await getVersion({ env: { ...env, STATS_KV: failingKv } })
+    expect(failed.status).toBe(500)
+    const failedBody = await failed.json()
+    expect(JSON.stringify(failedBody)).not.toContain("127.0.0.1")
   })
 
   it("advertises PATCH in CORS preflight responses", async () => {

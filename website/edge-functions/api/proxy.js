@@ -98,6 +98,10 @@ const SKIP_RESPONSE_HEADERS = new Set([
   "pragma",
   "etag",
   "last-modified",
+  "clear-site-data",
+  "service-worker-allowed",
+  "strict-transport-security",
+  "content-security-policy",
 ])
 
 const HEADER_VALUE_MAX = 3500 // 边缘函数头部 value 上限 4095B，留余量分片
@@ -144,8 +148,39 @@ function isPrivateIpv4(host) {
   )
 }
 
+function parseIpv6Groups(host) {
+  const halves = host.split("::")
+  if (halves.length > 2) return null
+  const parsePart = (part) => {
+    if (!part) return []
+    const out = []
+    for (const piece of part.split(":")) {
+      if (piece.includes(".")) {
+        const octets = piece.split(".").map(Number)
+        if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+          return null
+        }
+        out.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3])
+      } else {
+        if (!/^[0-9a-f]{1,4}$/.test(piece)) return null
+        out.push(Number.parseInt(piece, 16))
+      }
+    }
+    return out
+  }
+  const head = parsePart(halves[0])
+  if (!head) return null
+  if (halves.length === 1) return head.length === 8 ? head : null
+  const tail = parsePart(halves[1])
+  if (!tail || head.length + tail.length > 8) return null
+  return [...head, ...new Array(8 - head.length - tail.length).fill(0), ...tail]
+}
+
 function isPrivateOrLoopbackHost(hostname) {
-  const lower = hostname.toLowerCase().replace(/^\[|\]$/g, "")
+  const lower = hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "")
   if (
     lower === "localhost" ||
     lower.endsWith(".localhost") ||
@@ -156,14 +191,16 @@ function isPrivateOrLoopbackHost(hostname) {
   }
   if (isPrivateIpv4(lower)) return true
   if (lower.includes(":")) {
-    // IPv6 loopback / unspecified / unique-local / link-local / IPv4-mapped
-    if (lower === "::1" || lower === "::" || lower.startsWith("::ffff:")) return true
-    const firstSegment = Number.parseInt(lower.split(":")[0] || "0", 16)
-    if (!Number.isNaN(firstSegment)) {
-      if ((firstSegment & 0xfe00) === 0xfc00) return true // fc00::/7
-      if ((firstSegment & 0xffc0) === 0xfe80) return true // fe80::/10
-      if ((firstSegment & 0xff00) === 0xff00) return true // ff00::/8 multicast
-    }
+    const groups = parseIpv6Groups(lower)
+    if (!groups) return true
+    // ::/96 IPv4-compatible、未指定地址与 ::1 回环
+    if (groups.slice(0, 6).every((g) => g === 0)) return true
+    // IPv4-mapped（::ffff:0:0/96）
+    if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) return true
+    const first = groups[0]
+    if ((first & 0xfe00) === 0xfc00) return true // fc00::/7
+    if ((first & 0xffc0) === 0xfe80) return true // fe80::/10
+    if ((first & 0xff00) === 0xff00) return true // ff00::/8 multicast
   }
   return false
 }
@@ -418,6 +455,8 @@ export async function onRequest({ request, env }) {
 
   headers.set("x-proxy-status", String(upstream.status))
   headers.set("Cache-Control", "no-store")
+  headers.set("X-Content-Type-Options", "nosniff")
+  headers.set("Content-Security-Policy", "default-src 'none'; sandbox")
   if (origin) {
     headers.set("Access-Control-Allow-Origin", origin)
     headers.set("Access-Control-Expose-Headers", "*")

@@ -157,6 +157,7 @@ export class CapabilityRegistry implements NativeCapabilityLifecycle {
   private readonly leases: Map<string, string> = new Map()
   private readonly motion: MotionCapability
   private readonly ota: OtaCapability
+  private readonly otaReady: Promise<void>
   private readonly mediaPlayback: MediaPlaybackCapability
   private leaseCounter: number = 0
 
@@ -165,7 +166,9 @@ export class CapabilityRegistry implements NativeCapabilityLifecycle {
     this.motion = new MotionCapability(context)
     this.ota = new OtaCapability(context)
     this.mediaPlayback = new MediaPlaybackCapability(context)
-    this.ota.reconcileOnStartup()
+    this.otaReady = this.ota.reconcileOnStartup().catch((error: Error) => {
+      console.error(`Unable to reconcile OTA state on startup: ${String(error)}`)
+    })
     const all: Array<NativeCapability> = [
       new WebViewCapability(),
       new SecureStorageCapability(context),
@@ -219,6 +222,7 @@ export class CapabilityRegistry implements NativeCapabilityLifecycle {
   }
 
   async invoke(idWithVersion: string, method: string, payloadJson: string): Promise<string> {
+    await this.otaReady
     const separator = idWithVersion.lastIndexOf('@')
     const id = separator >= 0 ? idWithVersion.substring(0, separator) : idWithVersion
     const capability = this.capabilities.get(id)

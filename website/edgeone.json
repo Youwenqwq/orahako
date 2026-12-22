@@ -1,4 +1,11 @@
 {
+  "redirects": [
+    {
+      "source": "/app",
+      "destination": "/app/",
+      "statusCode": 301
+    }
+  ],
   "headers": [
     {
       "source": "/app/_next/static/*",

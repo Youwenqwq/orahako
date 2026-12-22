@@ -32,6 +32,13 @@ private val SHA256_HEX_PATTERN = Regex("^[0-9a-f]{64}$")
 
 internal fun isSha256Hex(value: String): Boolean = SHA256_HEX_PATTERN.matches(value)
 
+internal fun isSafeFileName(value: String): Boolean =
+    value.isNotBlank() &&
+        value != "." &&
+        !value.contains('/') &&
+        !value.contains('\\') &&
+        !value.contains("..")
+
 internal fun ByteArray.toHexDigits(): String {
     val chars = CharArray(size * 2)
     for (index in indices) {
@@ -142,14 +149,18 @@ class FilesCapability(
             result.reject("Missing url")
             return
         }
+        if (!runCatching { URL(url).protocol.equals("https", ignoreCase = true) }.getOrDefault(false)) {
+            result.reject("APK download url must use https")
+            return
+        }
         val rawSha256 = payload["sha256"]
         if (rawSha256 != null && rawSha256 !is String) {
             result.reject("sha256 must be a string")
             return
         }
-        val expectedSha256 = rawSha256?.trim()?.lowercase()
-        if (expectedSha256 != null && !isSha256Hex(expectedSha256)) {
-            result.reject("Invalid sha256")
+        val expectedSha256 = (rawSha256 as? String)?.trim()?.lowercase().orEmpty()
+        if (!isSha256Hex(expectedSha256)) {
+            result.reject("A valid 64-character sha256 is required")
             return
         }
         val fileName = payload["fileName"] as? String ?: DEFAULT_APK_NAME
@@ -159,9 +170,13 @@ class FilesCapability(
             result.reject("External storage unavailable")
             return
         }
+        val destination = resolveChildFile(directory, fileName)
+        if (destination == null) {
+            result.reject("Invalid fileName")
+            return
+        }
 
         directory.listFiles()?.filter { it.extension == "apk" }?.forEach { it.delete() }
-        val destination = File(directory, fileName)
 
         Thread {
             var connection: HttpURLConnection? = null
@@ -200,13 +215,11 @@ class FilesCapability(
                     }
                 }
 
-                if (expectedSha256 != null) {
-                    val actualSha256 = digest.digest().toHexDigits()
-                    if (actualSha256 != expectedSha256) {
-                        destination.delete()
-                        result.reject("APK checksum mismatch")
-                        return@Thread
-                    }
+                val actualSha256 = digest.digest().toHexDigits()
+                if (actualSha256 != expectedSha256) {
+                    destination.delete()
+                    result.reject("APK checksum mismatch")
+                    return@Thread
                 }
 
                 result.resolve(mapOf("path" to destination.absolutePath))
@@ -225,7 +238,23 @@ class FilesCapability(
             result.reject("Missing path")
             return
         }
-        val file = File(path)
+        val directory = getApkDirectory()
+        if (directory == null) {
+            result.reject("External storage unavailable")
+            return
+        }
+        val file = try {
+            val canonical = File(path).canonicalFile
+            val canonicalDir = directory.canonicalPath + File.separator
+            if (!canonical.path.startsWith(canonicalDir)) {
+                result.reject("APK path is outside the APK directory")
+                return
+            }
+            canonical
+        } catch (error: Exception) {
+            result.reject("Invalid APK path", error)
+            return
+        }
         if (!file.exists()) {
             result.reject("APK file not found")
             return
@@ -361,7 +390,11 @@ class FilesCapability(
             if (!directory.exists() && !directory.mkdirs()) {
                 throw IllegalStateException("Cannot create directory ${directory.absolutePath}")
             }
-            val file = File(directory, payload.displayName)
+            val file = resolveChildFile(directory, payload.displayName)
+            if (file == null) {
+                result.reject("Invalid fileName")
+                return
+            }
             FileOutputStream(file).use { it.write(payload.bytes) }
             MediaScannerConnection.scanFile(
                 host.context,
@@ -454,6 +487,13 @@ class FilesCapability(
                 "shared" to shared,
             ),
         )
+    }
+
+    private fun resolveChildFile(directory: File, fileName: String): File? {
+        if (!isSafeFileName(fileName)) return null
+        val canonicalDir = directory.canonicalFile
+        val target = File(canonicalDir, fileName).canonicalFile
+        return if (target.parentFile == canonicalDir) target else null
     }
 
     private fun extensionOf(mimeType: String): String {

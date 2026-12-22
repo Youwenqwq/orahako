@@ -73,6 +73,40 @@ function isPositiveInt(value) {
   return typeof value === "number" && Number.isInteger(value) && value > 0
 }
 
+function compareSemver(a, b) {
+  const parse = (value) => {
+    const core = String(value).trim().replace(/^v/, "").split("+")[0]
+    const dash = core.indexOf("-")
+    const main = dash === -1 ? core : core.slice(0, dash)
+    const pre = dash === -1 ? null : core.slice(dash + 1).split(".")
+    const parts = main.split(".").map((part) => Number.parseInt(part, 10) || 0)
+    return { nums: [parts[0] || 0, parts[1] || 0, parts[2] || 0], pre }
+  }
+  const left = parse(a)
+  const right = parse(b)
+  for (let i = 0; i < 3; i += 1) {
+    if (left.nums[i] !== right.nums[i]) return left.nums[i] < right.nums[i] ? -1 : 1
+  }
+  if (!left.pre && !right.pre) return 0
+  if (!left.pre) return 1
+  if (!right.pre) return -1
+  const length = Math.max(left.pre.length, right.pre.length)
+  for (let i = 0; i < length; i += 1) {
+    const x = left.pre[i]
+    const y = right.pre[i]
+    if (x === undefined) return -1
+    if (y === undefined) return 1
+    if (x === y) continue
+    const xNum = /^\d+$/.test(x)
+    const yNum = /^\d+$/.test(y)
+    if (xNum && yNum) return Number(x) < Number(y) ? -1 : 1
+    if (xNum) return -1
+    if (yNum) return 1
+    return x < y ? -1 : 1
+  }
+  return 0
+}
+
 function parseApkVariants(value, universalVersionCode) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return { error: "apkVariants must be an object" }
@@ -267,9 +301,14 @@ export async function onRequestGet({ env }) {
     }
 
     return jsonResponse(manifest, 200)
-  } catch (err) {
-    return jsonResponse({ error: err.message }, 500)
+  } catch {
+    return jsonResponse({ error: "Internal server error" }, 500)
   }
+}
+
+export async function onRequestHead({ env }) {
+  const response = await onRequestGet({ env })
+  return new Response(null, { status: response.status, headers: response.headers })
 }
 
 export async function onRequestPut({ request, env }) {
@@ -301,6 +340,35 @@ export async function onRequestPut({ request, env }) {
       return jsonResponse({ error: parsed.error }, 400)
     }
 
+    const existing = await kv.get(CHANNEL_KEYS[parsed.channel], "json")
+    if (existing) {
+      if (
+        body.force !== true &&
+        typeof existing.webVersion === "string" &&
+        compareSemver(parsed.entry.webVersion, existing.webVersion) < 0
+      ) {
+        return jsonResponse(
+          {
+            error: `Refusing to overwrite channel ${parsed.channel} version ${existing.webVersion} with older ${parsed.entry.webVersion}`,
+          },
+          409
+        )
+      }
+
+      const newMinHarmony = parsed.entry.minHarmonyVersionCode ?? 0
+      const existingMinHarmony = existing.minHarmonyVersionCode ?? 0
+      if (
+        !parsed.entry.hapDownloadUrl &&
+        !parsed.entry.hapChecksum &&
+        existing.hapDownloadUrl &&
+        existing.hapChecksum &&
+        newMinHarmony <= existingMinHarmony
+      ) {
+        parsed.entry.hapDownloadUrl = existing.hapDownloadUrl
+        parsed.entry.hapChecksum = existing.hapChecksum
+      }
+    }
+
     await kv.put(CHANNEL_KEYS[parsed.channel], JSON.stringify(parsed.entry))
 
     return jsonResponse({
@@ -308,8 +376,8 @@ export async function onRequestPut({ request, env }) {
       channel: parsed.channel,
       entry: parsed.entry,
     })
-  } catch (err) {
-    return jsonResponse({ error: err.message }, 500)
+  } catch {
+    return jsonResponse({ error: "Internal server error" }, 500)
   }
 }
 
@@ -381,8 +449,8 @@ export async function onRequestPatch({ request, env }) {
     await kv.put(CHANNEL_KEYS[channel], JSON.stringify(updated))
 
     return jsonResponse({ ok: true, channel, entry: updated })
-  } catch (err) {
-    return jsonResponse({ error: err.message }, 500)
+  } catch {
+    return jsonResponse({ error: "Internal server error" }, 500)
   }
 }
 

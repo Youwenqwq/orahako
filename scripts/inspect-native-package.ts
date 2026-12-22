@@ -209,10 +209,16 @@ function inspectHapMetadata(entries: Unzipped, appJson5Path: string): string[] {
 
   try {
     const moduleJson = JSON.parse(textDecoder.decode(moduleFile)) as {
-      app?: Partial<HarmonyAppIdentity>
+      app?: Partial<HarmonyAppIdentity> & { buildMode?: unknown; debug?: unknown }
     }
     const expected = readHarmonyAppIdentity(appJson5Path)
     const issues: string[] = []
+    if (moduleJson.app?.buildMode !== "release") {
+      issues.push(`HAP buildMode must be release, got ${JSON.stringify(moduleJson.app?.buildMode)}`)
+    }
+    if (moduleJson.app?.debug === true) {
+      issues.push("HAP must not be a debug build (app.debug is true)")
+    }
     for (const key of ["bundleName", "versionName", "versionCode"] as const) {
       if (moduleJson.app?.[key] !== expected[key]) {
         issues.push(

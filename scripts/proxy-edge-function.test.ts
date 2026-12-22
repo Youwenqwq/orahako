@@ -94,6 +94,11 @@ describe("website/edge-functions/api/proxy.js", () => {
       "http://192.168.1.1/router",
       "http://169.254.169.254/latest/meta-data",
       "http://[::1]/loopback",
+      "http://localhost./admin",
+      "http://127.0.0.1./secret",
+      "http://[::7f00:1]/loopback",
+      "http://[::ffff:7f00:1]/mapped",
+      "http://[::127.0.0.1]/ipv4-compatible",
     ]) {
       const resp = await onRequest({
         request: new Request(
@@ -105,5 +110,36 @@ describe("website/edge-functions/api/proxy.js", () => {
       expect(resp.status).toBe(403)
     }
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it("strips dangerous upstream headers and forces nosniff plus sandbox CSP", async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response("upstream-body", {
+          status: 200,
+          headers: {
+            "content-type": "text/html",
+            "content-security-policy": "default-src * 'unsafe-inline'",
+            "strict-transport-security": "max-age=63072000",
+            "clear-site-data": '\"*\"',
+            "service-worker-allowed": "/",
+          },
+        })
+    )
+    vi.stubGlobal("fetch", fetchMock)
+
+    const resp = await onRequest({
+      request: new Request(
+        "https://orahako.welain.com/api/proxy?url=https%3A%2F%2Fjwxt.example.edu.cn%2F"
+      ),
+      env: { ALLOWED_HOSTS: "*.example.edu.cn" },
+    })
+    expect(resp.status).toBe(200)
+    expect(resp.headers.get("content-type")).toBe("text/html")
+    expect(resp.headers.get("x-content-type-options")).toBe("nosniff")
+    expect(resp.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox")
+    expect(resp.headers.get("strict-transport-security")).toBeNull()
+    expect(resp.headers.get("clear-site-data")).toBeNull()
+    expect(resp.headers.get("service-worker-allowed")).toBeNull()
   })
 })

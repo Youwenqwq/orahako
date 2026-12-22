@@ -40,6 +40,7 @@ class BackgroundTasksCapability(
         private const val METHOD_CLEAR_PLUGIN = "clearPlugin"
 
         private const val PLATFORM_MINIMUM_INTERVAL_MINUTES = 15
+        private val PLUGIN_ID_PATTERN = Regex("^[a-z0-9][a-z0-9-]*(?:\\.[a-z0-9][a-z0-9-]*)*$")
     }
 
     override val id: String = ID
@@ -114,6 +115,10 @@ class BackgroundTasksCapability(
             result.reject("taskId, pluginId, and script are required")
             return
         }
+        if (!PLUGIN_ID_PATTERN.matches(pluginId)) {
+            result.reject("Invalid pluginId")
+            return
+        }
         val interval = ((payload["intervalMinutes"] as? Number)?.toInt() ?: defaultIntervalMinutes)
             .coerceAtLeast(minimumIntervalMinutes)
         val requiresNetwork = payload.boolean("requiresNetwork", true)
@@ -148,6 +153,10 @@ class BackgroundTasksCapability(
         val pluginId = payload.string("pluginId")
         if (pluginId == null) {
             result.reject("Missing pluginId")
+            return
+        }
+        if (!PLUGIN_ID_PATTERN.matches(pluginId)) {
+            result.reject("Invalid pluginId")
             return
         }
         val requestedTaskId = payload.string("taskId")
@@ -275,6 +284,10 @@ class BackgroundTasksCapability(
         val pluginId = payload.string("pluginId")
         if (pluginId == null) {
             result.reject("Missing pluginId")
+            return
+        }
+        if (!PLUGIN_ID_PATTERN.matches(pluginId)) {
+            result.reject("Invalid pluginId")
             return
         }
         val owned = BackgroundTaskStore.loadByPlugin(stateStore, pluginId)
