@@ -5,7 +5,7 @@
 - **Web 版本**（`package.json`）：SemVer，按预发布标识自动映射更新通道（客户端层级包含：`stable < beta < canary`）：
   - `stable`（稳定版）：无预发布后缀，如 `0.16.0`
   - `beta`（预览版）：`-beta.*` / `-rc.*`，如 `0.16.0-beta.1`、`0.16.0-rc.1`
-  - `canary`（金丝雀）：`-alpha.*` / `-canary.*` 等其他预发布后缀，如 `0.16.0-canary.1`、`0.16.0-alpha.1`
+  - `canary`（金丝雀）：推荐使用 `-alpha.*`（如 `0.16.0-alpha.1`），天然满足 SemVer 字典序 `alpha < beta < rc < stable`；不建议在同一版本号内混用 `-canary.*` 与 `-beta.*`（因 SemVer 字典序 `"canary" > "beta"`，若已有 `-canary.*`，同版本切预览版应直接使用 `-rc.*`）
 - **APK versionName**（`android/app/build.gradle`）：独立 SemVer，如 `1.6.0`。
 - **APK 基础版本码**：`major*1000000 + minor*10000 + patch*100 + stageCode`
   - stable：`99`
