@@ -131,8 +131,12 @@ describe("@orahako/runtime-storage", () => {
 
       expect(webStorage.data.get("orahako-plugin:plugin.alpha:theme")).toBe("mint")
       expect(webStorage.data.get("orahako-plugin:plugin.beta:theme")).toBe("amber")
-      expect(webStorage.data.get("orahako-plugin:plugin.alpha:token")).toBe("secret-alpha")
-      expect(webStorage.data.get("orahako-plugin:plugin.beta:token")).toBe("secret-beta")
+      expect(webStorage.data.get("orahako-secure:orahako-plugin:plugin.alpha:token")).toBe(
+        "secret-alpha"
+      )
+      expect(webStorage.data.get("orahako-secure:orahako-plugin:plugin.beta:token")).toBe(
+        "secret-beta"
+      )
 
       await alphaStorage.local.removeItem("theme")
       expect(await alphaStorage.local.getItem("theme")).toBeNull()
@@ -221,6 +225,31 @@ describe("@orahako/runtime-storage", () => {
     expect(await resilient.getItem("k1")).toBe("v1")
     await resilient.removeItem("k1")
     expect(await resilient.getItem("k1")).toBeNull()
+  })
+
+  it("keeps same-key Web local and secure writes isolated via a distinct physical prefix", async () => {
+    const webStorage = createMockWebStorage()
+    vi.stubGlobal("localStorage", webStorage)
+
+    const scoped = createScopedStorage("plugin.collide")
+    await scoped.local.setItem("token", "local-value")
+    await scoped.secure.setItem("token", "secure-value")
+
+    expect(await scoped.local.getItem("token")).toBe("local-value")
+    expect(await scoped.secure.getItem("token")).toBe("secure-value")
+    expect(webStorage.data.get("orahako-plugin:plugin.collide:token")).toBe("local-value")
+    expect(webStorage.data.get("orahako-secure:orahako-plugin:plugin.collide:token")).toBe(
+      "secure-value"
+    )
+
+    await scoped.local.removeItem("token")
+    expect(await scoped.local.getItem("token")).toBeNull()
+    expect(await scoped.secure.getItem("token")).toBe("secure-value")
+
+    await scoped.secure.removeItem("token")
+    expect(await scoped.secure.getItem("token")).toBeNull()
+    await scoped.local.setItem("pin", "1234")
+    expect(await scoped.local.getItem("pin")).toBe("1234")
   })
 
   it("delegates secure storage to native.secure-storage@1 on native platforms", async () => {

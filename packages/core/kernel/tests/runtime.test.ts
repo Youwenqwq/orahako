@@ -283,19 +283,57 @@ describe("PluginRuntime waiting & lifecycle", () => {
     runtime.register(consumer, () => {}, "external")
     runtime.start(consumer.id)
 
-    // A throwing listener prevents the subscription check from observing stop().
+    // Throwing listeners are isolated so stop() still notifies later subscribers
+    // (including startAndWait's internal check) and never throws back to the caller.
+    vi.spyOn(console, "error").mockImplementation(() => {})
     const unsubscribeThrowing = runtime.subscribe(() => {
       throw new Error("listener failure")
     })
+    const subsequentListener = vi.fn()
+    const unsubscribeNext = runtime.subscribe(subsequentListener)
     const pending = runtime.startAndWait(consumer.id, 500)
     const assertion = expect(pending).rejects.toThrow("was stopped during startup")
-    expect(() => runtime.stop(consumer.id)).toThrow("listener failure")
+    expect(() => runtime.stop(consumer.id)).not.toThrow()
     unsubscribeThrowing()
+    unsubscribeNext()
 
-    await vi.advanceTimersByTimeAsync(500)
+    expect(subsequentListener).toHaveBeenCalled()
     await assertion
     runtime.dispose()
+    vi.restoreAllMocks()
     vi.useRealTimers()
+  })
+
+  it("isolates throwing state listeners and still disposes plugin scopes on stop", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const runtime = new PluginRuntime()
+    const disposeSpy = vi.fn()
+    const manifest = makeManifest("example.stop-isolation")
+    runtime.register(
+      manifest,
+      (ctx) => {
+        ctx.on("dispose", disposeSpy)
+      },
+      "builtin"
+    )
+    await runtime.startAndWait(manifest.id)
+
+    const laterListener = vi.fn()
+    runtime.subscribe(() => {
+      throw new Error("subscriber boom")
+    })
+    runtime.subscribe(laterListener)
+
+    expect(() => runtime.stop(manifest.id)).not.toThrow()
+    expect(disposeSpy).toHaveBeenCalledOnce()
+    expect(runtime.get(manifest.id)?.status).toBe("disabled")
+    expect(laterListener).toHaveBeenCalled()
+
+    // Repeated stop on an already-stopped plugin remains a safe no-op.
+    expect(() => runtime.stop(manifest.id)).not.toThrow()
+    expect(disposeSpy).toHaveBeenCalledOnce()
+    await runtime.dispose()
+    vi.restoreAllMocks()
   })
 
   it("enforces package requires SemVer ranges, cascades stop, and does not leak registry entries", () => {

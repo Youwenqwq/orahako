@@ -23,9 +23,11 @@ import {
   beginPluginBoot,
   createMemoryPackageBackend,
   createPluginHostPreferences,
+  DEFAULT_PLUGIN_PACKAGE_LIMITS,
   finishPluginBoot,
   nextPluginBootState,
   PluginHost,
+  PluginPackageError,
   PluginPackageStore,
   requestSafeModeBoot,
   type BootPendingPlugin,
@@ -41,6 +43,27 @@ function makeManifest(id: string, extra: Partial<PluginManifest> = {}): PluginMa
     entry: "index.js",
     ...extra,
   }
+}
+
+function makeExternalZip(
+  id: string,
+  version: string,
+  code = "export default { apply() {} }\n"
+): Uint8Array {
+  const encoder = new TextEncoder()
+  return zipSync({
+    "manifest.json": encoder.encode(
+      JSON.stringify({
+        id,
+        name: id,
+        version,
+        apiVersion: 1,
+        kind: "feature",
+        entry: "index.js",
+      })
+    ),
+    "index.js": encoder.encode(code),
+  })
 }
 
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
@@ -560,17 +583,30 @@ describe("PluginHost boot, bundles, and recovery", () => {
   })
 
   it("reports plugin download progress as an activity task and single-flights the same plugin", async () => {
-    const chunks = [new Uint8Array([1, 2]), new Uint8Array([3, 4])]
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) {
-        for (const chunk of chunks) controller.enqueue(chunk)
-        controller.close()
-      },
-    })
+    const zipBytes = makeExternalZip("ext.stream", "1.0.0")
+    const half = Math.floor(zipBytes.byteLength / 2)
+    const chunks = [zipBytes.slice(0, half), zipBytes.slice(half)]
+    let streamServed = false
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response(body, { status: 200, headers: { "content-length": "4" } }))
+      vi.fn(async () => {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            for (const chunk of chunks) controller.enqueue(chunk)
+            controller.close()
+          },
+        })
+        streamServed = true
+        return new Response(body, {
+          status: 200,
+          headers: { "content-length": String(zipBytes.byteLength) },
+        })
+      })
     )
+    vi.spyOn(URL, "createObjectURL").mockImplementation(
+      () => `data:text/javascript;base64,${btoa("export default { apply() {} }")}`
+    )
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
 
     // Minimal sink shaped like the SDK contract: the kernel depends on that
     // contract only, never on the HTTP runtime implementation.
@@ -617,6 +653,7 @@ describe("PluginHost boot, bundles, and recovery", () => {
       },
     }
 
+    const store = new PluginPackageStore({ backend: createMemoryPackageBackend() })
     const host = new PluginHost(
       {
         appVersion: "0.17.0",
@@ -626,31 +663,238 @@ describe("PluginHost boot, bundles, and recovery", () => {
       },
       {
         platformModules: {},
-        packages: new PluginPackageStore({ backend: createMemoryPackageBackend() }),
+        packages: store,
       }
     )
     host.runtime.context.set("http", { activity } as PluginHttpService)
-    const installSpy = vi
-      .spyOn(host, "install")
-      .mockResolvedValue(makeManifest("ext.stream", { version: "1.0.0" }))
 
     const expected = { id: "ext.stream", version: "1.0.0", label: "流式插件" }
     const url = "https://market.example.com/ext.stream.zip"
+    const sha = await sha256Hex(zipBytes)
     await Promise.all([
-      host.installFromUrl(url, "a".repeat(64), expected),
-      host.installFromUrl(url, "a".repeat(64), expected),
+      host.installFromUrl(url, sha, expected),
+      host.installFromUrl(url, sha, expected),
     ])
 
     // One flight, one task named after the plugin, bytes observed, settled ok.
-    expect(installSpy).toHaveBeenCalledTimes(1)
-    expect(tasks).toEqual([{ label: "流式插件", total: 1, done: 1, failed: 0, bytes: [4, 4] }])
-    host.dispose()
+    expect(streamServed).toBe(true)
+    expect((await store.read("ext.stream"))?.manifest.version).toBe("1.0.0")
+    expect(tasks).toEqual([
+      {
+        label: "流式插件",
+        total: 1,
+        done: 1,
+        failed: 0,
+        bytes: [zipBytes.byteLength, zipBytes.byteLength],
+      },
+    ])
+    await host.dispose()
+  })
+
+  it("serializes same-ID install/uninstall/installFromUrl and loads snapshots without re-reading", async () => {
+    vi.spyOn(URL, "createObjectURL").mockImplementation(
+      () => `data:text/javascript;base64,${btoa("export default { apply() {} }")}#${Math.random()}`
+    )
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
+
+    const store = new PluginPackageStore({ backend: createMemoryPackageBackend() })
+    const host = new PluginHost(
+      {
+        appVersion: "0.17.0",
+        appBuild: "b-mutex",
+        composition: { id: "test.mutex", version: 1, defaults: {}, plugins: [] },
+        plugins: [],
+      },
+      { platformModules: {}, packages: store }
+    )
+
+    try {
+      await host.install(makeExternalZip("ext.mutex", "1.0.0"))
+      const readSpy = vi.spyOn(store, "read")
+
+      // Fresh install loads the snapshot it just wrote (only previousSnapshot read touches store.read).
+      await host.install(makeExternalZip("ext.mutex", "2.0.0"))
+      expect(readSpy).toHaveBeenCalledTimes(1)
+      expect((await store.read("ext.mutex"))?.manifest.version).toBe("2.0.0")
+
+      // Concurrent installs then uninstall + installFromUrl all serialize per plugin ID.
+      const zip3 = makeExternalZip("ext.mutex", "3.0.0")
+      await Promise.all([host.install(zip3), host.install(makeExternalZip("ext.mutex", "3.0.1"))])
+      expect((await store.read("ext.mutex"))?.manifest.version).toBe("3.0.1")
+
+      const zip4 = makeExternalZip("ext.mutex", "4.0.0")
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(zip4.slice(), { status: 200 }))
+      )
+      const sha4 = await sha256Hex(zip4)
+      const pUninstall = host.uninstall("ext.mutex")
+      const p4 = host.installFromUrl("https://market.example.com/ext.mutex.zip", sha4, {
+        id: "ext.mutex",
+        version: "4.0.0",
+      })
+      await Promise.all([pUninstall, p4])
+
+      expect((await store.read("ext.mutex"))?.manifest.version).toBe("4.0.0")
+      expect(host.runtime.get("ext.mutex")?.status).toBe("active")
+    } finally {
+      await host.dispose()
+    }
+  })
+
+  it("restores previous snapshot on failed install without extra store reads", async () => {
+    let moduleIndex = 0
+    vi.spyOn(URL, "createObjectURL").mockImplementation(
+      () => `data:text/javascript;base64,${btoa("export default { apply() {} }")}#${++moduleIndex}`
+    )
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
+
+    const store = new PluginPackageStore({ backend: createMemoryPackageBackend() })
+    const host = new PluginHost(
+      {
+        appVersion: "0.17.0",
+        appBuild: "b-rollback",
+        composition: { id: "test.rollback", version: 1, defaults: {}, plugins: [] },
+        plugins: [],
+      },
+      { platformModules: {}, packages: store }
+    )
+
+    try {
+      await host.install(makeExternalZip("ext.rb", "1.0.0"))
+      const readSpy = vi.spyOn(store, "read")
+
+      vi.spyOn(URL, "createObjectURL").mockImplementationOnce(
+        () =>
+          `data:text/javascript;base64,${btoa("export default { apply() { throw new Error('broken v2') } }")}`
+      )
+      await expect(
+        host.install(
+          makeExternalZip(
+            "ext.rb",
+            "2.0.0",
+            "export default { apply() { throw new Error('broken v2') } }\n"
+          )
+        )
+      ).rejects.toThrow("broken v2")
+      expect(readSpy).toHaveBeenCalledTimes(1)
+      expect((await store.read("ext.rb"))?.manifest.version).toBe("1.0.0")
+      expect(host.runtime.get("ext.rb")?.status).toBe("active")
+    } finally {
+      await host.dispose()
+    }
+  })
+
+  it("rejects downloads exceeding maxArchiveBytes via Content-Length or streaming bytes", async () => {
+    const store = new PluginPackageStore({ backend: createMemoryPackageBackend() })
+    const host = new PluginHost(
+      {
+        appVersion: "0.17.0",
+        appBuild: "b-limit",
+        composition: { id: "test.limit", version: 1, defaults: {}, plugins: [] },
+        plugins: [],
+      },
+      { platformModules: {}, packages: store }
+    )
+    const maxBytes = DEFAULT_PLUGIN_PACKAGE_LIMITS.maxArchiveBytes
+    const expected = { id: "ext.too-big", version: "1.0.0" }
+
+    try {
+      const fetchMock = vi.fn(async () => {
+        return new Response("too-large", {
+          status: 200,
+          headers: { "content-length": String(maxBytes + 1) },
+        })
+      })
+      vi.stubGlobal("fetch", fetchMock)
+
+      const headerError = await host
+        .installFromUrl("https://market.example.com/too-big.zip", "a".repeat(64), expected)
+        .catch((error: unknown) => error)
+      expect(headerError).toBeInstanceOf(PluginPackageError)
+      expect((headerError as PluginPackageError).code).toBe("limit")
+
+      // Chunked stream without Content-Length: cancelled as soon as accumulated bytes exceed limit.
+      let cancelled = false
+      const bigChunk = new Uint8Array(8 * 1024 * 1024)
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          controller.enqueue(bigChunk)
+        },
+        cancel() {
+          cancelled = true
+        },
+      })
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(stream, { status: 200 }))
+      )
+
+      const streamError = await host
+        .installFromUrl("https://market.example.com/chunked.zip", "a".repeat(64), expected)
+        .catch((error: unknown) => error)
+      expect(streamError).toBeInstanceOf(PluginPackageError)
+      expect((streamError as PluginPackageError).code).toBe("limit")
+      expect(cancelled).toBe(true)
+      expect(await store.read("ext.too-big")).toBeUndefined()
+    } finally {
+      await host.dispose()
+    }
+  })
+
+  it("cleans up native background tasks on disable/uninstall and tolerates bridge failures", async () => {
+    vi.spyOn(URL, "createObjectURL").mockImplementation(
+      () => `data:text/javascript;base64,${btoa("export default { apply() {} }")}#bg`
+    )
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
+
+    const store = new PluginPackageStore({ backend: createMemoryPackageBackend() })
+    const host = new PluginHost(
+      {
+        appVersion: "0.17.0",
+        appBuild: "b-bg-tasks",
+        composition: { id: "test.bg-tasks", version: 1, defaults: {}, plugins: [] },
+        plugins: [],
+      },
+      { platformModules: {}, packages: store }
+    )
+    const invoke = vi.fn(async () => ({ clearedTasks: [] }))
+    const has = vi.fn((id: string) => id === "background.tasks@1")
+    host.runtime.context.set("native", {
+      isNative: true,
+      capabilities: { has, invoke },
+    } as unknown as PluginNativeService)
+
+    try {
+      await host.install(makeExternalZip("ext.bg-clean", "1.0.0"))
+      host.disable("ext.bg-clean")
+      await vi.waitFor(() => {
+        expect(invoke).toHaveBeenCalledWith("background.tasks@1", "clearPlugin", {
+          pluginId: "ext.bg-clean",
+        })
+      })
+
+      // Native bridge failure must not block uninstall or package removal.
+      invoke.mockRejectedValueOnce(new Error("native unavailable"))
+      await expect(host.uninstall("ext.bg-clean")).resolves.toBeUndefined()
+      expect(await store.read("ext.bg-clean")).toBeUndefined()
+      expect(invoke).toHaveBeenCalledTimes(2)
+
+      // Host without background.tasks@1 capability skips invoke silently.
+      has.mockReturnValue(false)
+      await host.install(makeExternalZip("ext.bg-clean", "1.0.1"))
+      await host.uninstall("ext.bg-clean")
+      expect(invoke).toHaveBeenCalledTimes(2)
+    } finally {
+      await host.dispose()
+    }
   })
 
   it("settles the download task as failed when the plugin zip is rejected", async () => {
+    const zipBytes = makeExternalZip("ext.bad", "1.0.0")
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response(new Uint8Array([1]), { status: 200 }))
+      vi.fn(async () => new Response(zipBytes.slice(), { status: 200 }))
     )
     const tasks: Array<{ label: string; done: number; failed: number }> = []
     const activity = {
@@ -664,6 +908,7 @@ describe("PluginHost boot, bundles, and recovery", () => {
         }
       },
     }
+    const store = new PluginPackageStore({ backend: createMemoryPackageBackend() })
     const host = new PluginHost(
       {
         appVersion: "0.17.0",
@@ -673,21 +918,21 @@ describe("PluginHost boot, bundles, and recovery", () => {
       },
       {
         platformModules: {},
-        packages: new PluginPackageStore({ backend: createMemoryPackageBackend() }),
+        packages: store,
       }
     )
     host.runtime.context.set("http", { activity } as unknown as PluginHttpService)
-    vi.spyOn(host, "install").mockRejectedValue(new Error("bad zip"))
+    vi.spyOn(store, "install").mockRejectedValue(new Error("bad zip"))
 
     await expect(
-      host.installFromUrl("https://market.example.com/bad.zip", "a".repeat(64), {
+      host.installFromUrl("https://market.example.com/bad.zip", await sha256Hex(zipBytes), {
         id: "ext.bad",
         version: "1.0.0",
       })
     ).rejects.toThrow("bad zip")
     // No label given → the plugin id is used; the task settles as failed.
     expect(tasks).toEqual([{ label: "ext.bad", done: 0, failed: 1 }])
-    host.dispose()
+    await host.dispose()
   })
 
   it("rejects installs whose minAppVersion is newer than the running app", async () => {

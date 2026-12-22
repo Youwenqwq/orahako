@@ -76,6 +76,17 @@ export interface SecureStorageAdapterOptions {
   readonly webFallback?: PluginKeyValueStorage
 }
 
+/** Physical key prefix separating Web-fallback secure entries from `local` entries. */
+export const WEB_SECURE_STORAGE_KEY_PREFIX = "orahako-secure:"
+
+function withKeyPrefix(backend: PluginKeyValueStorage, prefix: string): PluginKeyValueStorage {
+  return {
+    getItem: (key) => backend.getItem(`${prefix}${key}`),
+    setItem: (key, value) => backend.setItem(`${prefix}${key}`, value),
+    removeItem: (key) => backend.removeItem(`${prefix}${key}`),
+  }
+}
+
 function createNativeSecureBackend(): PluginKeyValueStorage {
   return {
     async getItem(key: string): Promise<string | null> {
@@ -102,14 +113,19 @@ function createNativeSecureBackend(): PluginKeyValueStorage {
 
 /**
  * Creates a `PluginKeyValueStorage` backed by native secure storage on native
- * platforms and a safe `localStorage` fallback on Web.
+ * platforms and a safe `localStorage` fallback on Web. The Web fallback keys
+ * are prefixed with `orahako-secure:` so they never collide with `local`
+ * entries sharing the same namespaced key; native keys are left unchanged.
  */
 export function createSecureStorageAdapter(
   options: SecureStorageAdapterOptions = {}
 ): PluginKeyValueStorage {
   const checkNative = options.isNative ?? isNativeHost
   const nativeBackend = options.nativeBackend ?? createNativeSecureBackend()
-  const webFallback = options.webFallback ?? createLocalStorageAdapter()
+  const webFallback = withKeyPrefix(
+    options.webFallback ?? createLocalStorageAdapter(),
+    WEB_SECURE_STORAGE_KEY_PREFIX
+  )
 
   return {
     getItem(key: string): Promise<string | null> {

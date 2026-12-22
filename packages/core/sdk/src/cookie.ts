@@ -505,6 +505,7 @@ export async function followRedirects(
       url: currentUrl,
       ...(currentHeaders !== undefined ? { headers: currentHeaders } : {}),
       ...(request.proxyHeaders !== undefined ? { proxyHeaders: request.proxyHeaders } : {}),
+      ...(request.proxyUrl !== undefined ? { proxyUrl: request.proxyUrl } : {}),
       ...(currentBody !== undefined ? { body: currentBody } : {}),
       redirect: "manual",
       ...(request.timeoutMs !== undefined ? { timeoutMs: request.timeoutMs } : {}),

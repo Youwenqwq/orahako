@@ -129,7 +129,7 @@ async function proxyHttpSend(req: HttpRequest, proxyPath: string): Promise<HttpR
 
   const targetUrl = stripUrlFragment(req.url)
   let proxyUrl = proxyPath
-  if (req.proxyTargetInHeader) {
+  if (req.proxyTargetInHeader !== false) {
     headers.set("x-proxy-target", targetUrl)
   } else {
     const separator = proxyPath.includes("?") ? "&" : "?"

@@ -280,10 +280,10 @@ describe("@orahako/ui-edge-proxy", () => {
       expect(okResp.status).toBe(200)
       expect(await okResp.text()).toBe("ok-body")
       const [calledUrl, calledInit] = fetchMock.mock.calls[1]!
-      expect(String(calledUrl)).toBe(
-        "https://my-proxy.workers.dev?url=https%3A%2F%2Fjwxt.ysu.edu.cn%2Fok"
-      )
-      expect(new Headers(calledInit?.headers).get(PROXY_TOKEN_HEADER)).toBe("valid-secret")
+      expect(String(calledUrl)).toBe("https://my-proxy.workers.dev")
+      const calledHeaders = new Headers(calledInit?.headers)
+      expect(calledHeaders.get("x-proxy-target")).toBe("https://jwxt.ysu.edu.cn/ok")
+      expect(calledHeaders.get(PROXY_TOKEN_HEADER)).toBe("valid-secret")
 
       // 4. Stale token -> proxy 403 PROXY_AUTH_REQUIRED clears token & sets lastAuthError
       await secureKv.setItem(
@@ -311,8 +311,10 @@ describe("@orahako/ui-edge-proxy", () => {
       ).rejects.toBeInstanceOf(ProxyTransportError)
 
       const [builtinUrl, builtinInit] = fetchMock.mock.calls[2]!
-      expect(String(builtinUrl)).toBe("/api/proxy?url=https%3A%2F%2Fjwxt.ysu.edu.cn%2Fstale")
-      expect(new Headers(builtinInit?.headers).get(PROXY_TOKEN_HEADER)).toBe("stale-secret")
+      expect(String(builtinUrl)).toBe("/api/proxy")
+      const builtinHeaders = new Headers(builtinInit?.headers)
+      expect(builtinHeaders.get("x-proxy-target")).toBe("https://jwxt.ysu.edu.cn/stale")
+      expect(builtinHeaders.get(PROXY_TOKEN_HEADER)).toBe("stale-secret")
 
       await new Promise((resolve) => setTimeout(resolve, 10))
       const persisted = JSON.parse((await secureKv.getItem(storageKey)) ?? "{}") as {

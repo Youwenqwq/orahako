@@ -863,15 +863,21 @@ export class PluginRuntime {
     this.abandonApplies(plugin)
     const scope = plugin.scope
     plugin.scope = undefined
-    if (cascade) {
-      for (const dependent of this.plugins.values()) {
-        if (dependent.manifest.id !== id && dependent.manifest.requires?.[id]) {
-          this.stop(dependent.manifest.id)
+    try {
+      if (cascade) {
+        for (const dependent of this.plugins.values()) {
+          if (dependent.manifest.id !== id && dependent.manifest.requires?.[id]) {
+            this.stop(dependent.manifest.id)
+          }
         }
       }
+    } finally {
+      try {
+        scope?.[CONTEXT_INTERNALS].disposeScope()
+      } finally {
+        this.publish()
+      }
     }
-    scope?.[CONTEXT_INTERNALS].disposeScope()
-    this.publish()
   }
 
   get(id: string): PluginState | undefined {
@@ -965,7 +971,11 @@ export class PluginRuntime {
   private notifyListeners(): void {
     if (this.listeners.size === 0) return
     for (const listener of Array.from(this.listeners)) {
-      listener()
+      try {
+        listener()
+      } catch (error) {
+        console.error("[orahako] Plugin runtime state listener failed:", error)
+      }
     }
   }
 }

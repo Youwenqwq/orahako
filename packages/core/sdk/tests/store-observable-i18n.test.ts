@@ -202,15 +202,72 @@ describe("defineStore", () => {
     await vi.waitFor(() => expect(instance.hydrated.getSnapshot()).toBe(true))
 
     instance.actions.increment()
-    instance.dispose()
+    await instance.dispose()
 
-    await vi.waitFor(() => expect(setItem).toHaveBeenCalledTimes(1))
+    expect(setItem).toHaveBeenCalledTimes(1)
     expect(JSON.parse(setItem.mock.calls[0]![1])).toEqual({ version: 1, state: { count: 1 } })
 
     instance.actions.increment()
-    await Promise.resolve()
+    await instance.dispose()
     expect(setItem).toHaveBeenCalledTimes(1)
     expect(instance.source.getSnapshot().count).toBe(1)
+  })
+
+  it("awaits in-flight tail writes on dispose and isolates serialization failures", async () => {
+    const { service, localMap } = createMemoryStorage()
+    const { promise: writeGate, resolve: releaseWrite } = Promise.withResolvers<void>()
+    const localSetItem = vi.fn(service.local.setItem)
+    service.local.setItem = async (key, value) => {
+      await writeGate
+      return localSetItem(key, value)
+    }
+
+    const tailStore = defineStore({
+      init: () => ({ label: "init" }),
+      persist: { key: "tail", mode: "local" },
+      actions: {
+        rename(ctx, label: string) {
+          ctx.set({ label })
+        },
+      },
+    })
+    const instance = tailStore.create(service)
+    await vi.waitFor(() => expect(instance.hydrated.getSnapshot()).toBe(true))
+
+    instance.actions.rename("persisted-before-dispose")
+    let settled = false
+    const disposing = instance.dispose().then(() => {
+      settled = true
+    })
+    await Promise.resolve()
+    expect(settled).toBe(false)
+
+    releaseWrite()
+    await disposing
+    expect(localMap.get("tail")).toBe(
+      JSON.stringify({ version: 1, state: { label: "persisted-before-dispose" } })
+    )
+    expect(localSetItem).toHaveBeenCalledOnce()
+
+    // Circular state cannot be JSON.stringify-ed: neither action nor dispose may throw.
+    interface Node {
+      self?: Node
+    }
+    const circularStore = defineStore({
+      init: () => ({ root: {} as Node }),
+      persist: { key: "circular", mode: "local" },
+      actions: {
+        make(ctx) {
+          const cyclic: Node = {}
+          cyclic.self = cyclic
+          ctx.set({ root: cyclic })
+        },
+      },
+    })
+    const circularInstance = circularStore.create(service)
+    expect(() => circularInstance.actions.make()).not.toThrow()
+    await expect(circularInstance.dispose()).resolves.toBeUndefined()
+    expect(localMap.has("circular")).toBe(false)
   })
 })
 

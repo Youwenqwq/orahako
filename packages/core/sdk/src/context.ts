@@ -195,18 +195,15 @@ export class Context {
   ): () => void
   set(name: string, value: unknown): () => void
   set(name: string, value: unknown): () => void {
-    const normalized = value ?? undefined
-    if (normalized !== undefined && this.disposed) {
-      throw new Error("cannot create effect on inactive context")
-    }
+    // Disposed scopes must never publish or delete services: a late continuation
+    // (e.g. an abandoned async apply) could otherwise wipe a newer generation's service.
+    if (this.disposed) return () => {}
 
+    const normalized = value ?? undefined
     const existing = this.rootState.services.get(name)
     if (normalized === undefined) {
-      if (!existing) return () => {}
-      this.rootState.services.delete(name)
-      for (const observer of Array.from(this.rootState.serviceObservers)) {
-        observer(name, undefined, existing.value)
-      }
+      if (!existing || (!this.isRoot && existing.owner !== this)) return () => {}
+      this.removeServiceEntry(name, existing)
       return () => {}
     }
 
@@ -217,14 +214,18 @@ export class Context {
 
     ensureServiceAccessor(name)
     this.rootState.services.set(name, { value: normalized, owner: this })
-    this.onServicePublished?.(name, normalized)
+    try {
+      this.onServicePublished?.(name, normalized)
+    } catch (error) {
+      console.error(`[orahako] onServicePublished callback failed for "${name}":`, error)
+    }
 
     let removeScopeCleanup: (() => void) | undefined
     if (!this.isRoot) {
       const cleanup = () => {
         const current = this.rootState.services.get(name)
         if (current && current.value === normalized && current.owner === this) {
-          this.set(name, undefined)
+          this.removeServiceEntry(name, current)
         }
       }
       this.disposables.push(cleanup)
@@ -233,9 +234,7 @@ export class Context {
       }
     }
 
-    for (const observer of Array.from(this.rootState.serviceObservers)) {
-      observer(name, normalized, existing?.value)
-    }
+    this.notifyServiceObservers(name, normalized, existing?.value)
 
     let released = false
     return () => {
@@ -244,7 +243,7 @@ export class Context {
       removeScopeCleanup?.()
       const current = this.rootState.services.get(name)
       if (current && current.value === normalized && current.owner === this) {
-        this.set(name, undefined)
+        this.removeServiceEntry(name, current)
       }
     }
   }
@@ -389,14 +388,20 @@ export class Context {
   ): void
   emit(name: string, ...args: unknown[]): void
   emit(name: string, ...args: unknown[]): void {
+    if (this.disposed) return
     const list = this.rootState.events.get(name)
     if (!list || list.length === 0) return
     for (const entry of Array.from(list)) {
-      entry.listener(...args)
+      try {
+        entry.listener(...args)
+      } catch (error) {
+        console.error(`[orahako] Event listener failed for "${name}":`, error)
+      }
     }
   }
 
   async [CONTEXT_PIPELINE]<T>(name: string, initial: T, ...rest: unknown[]): Promise<T> {
+    if (this.disposed) return initial
     const list = this.rootState.events.get(name)
     if (!list || list.length === 0) return initial
     let current = initial
@@ -427,6 +432,21 @@ export class Context {
       child.disposeInternal()
     }
     this.disposeInternal()
+  }
+
+  private removeServiceEntry(name: string, entry: { value: unknown }): void {
+    this.rootState.services.delete(name)
+    this.notifyServiceObservers(name, undefined, entry.value)
+  }
+
+  private notifyServiceObservers(name: string, next: unknown, prev: unknown): void {
+    for (const observer of Array.from(this.rootState.serviceObservers)) {
+      try {
+        observer(name, next, prev)
+      } catch (error) {
+        console.error(`[orahako] Service observer failed for "${name}":`, error)
+      }
+    }
   }
 
   private removeEventRecord(record: EventRecord): boolean {

@@ -1,5 +1,6 @@
 import semver from "semver"
 import {
+  clearPluginBackgroundTasks,
   composeApplication,
   CONTEXT_INTERNALS,
   createObservableSource,
@@ -47,7 +48,11 @@ import {
   type PluginPackageInput,
   type PluginPackageSnapshot,
 } from "./package-store"
-import { parsePluginPackage } from "./plugin-package"
+import {
+  DEFAULT_PLUGIN_PACKAGE_LIMITS,
+  parsePluginPackage,
+  PluginPackageError,
+} from "./plugin-package"
 import {
   beginPluginBoot,
   finishPluginBoot,
@@ -331,6 +336,7 @@ export class PluginHost {
   private readonly lazyUnactivated = new Map<string, LazyDefinedPlugin>()
   private readonly activatingPlugins = new Map<string, Promise<void>>()
   private readonly installFlights = new Map<string, Promise<PluginManifest>>()
+  private readonly operationQueues = new Map<string, Promise<void>>()
   private installedListFlight?: Promise<readonly InstalledPluginSummary[]>
   private installedListFlightGeneration = 0
   private installedListGeneration = 0
@@ -520,6 +526,23 @@ export class PluginHost {
     this.installedListCache = undefined
   }
 
+  /** Serializes package-mutating operations for a single plugin ID in arrival order. */
+  private runExclusive<T>(id: string, operation: () => Promise<T>): Promise<T> {
+    const previous = this.operationQueues.get(id) ?? Promise.resolve()
+    const run = previous.then(operation, operation)
+    const tail = run.then(
+      () => undefined,
+      () => undefined
+    )
+    this.operationQueues.set(id, tail)
+    void tail.then(() => {
+      if (this.operationQueues.get(id) === tail) {
+        this.operationQueues.delete(id)
+      }
+    })
+    return run
+  }
+
   async install(
     input: PluginPackageInput,
     expectedSha256?: string,
@@ -528,6 +551,15 @@ export class PluginHost {
     if (expectedSha256) await verifyPackageHash(input, expectedSha256)
     const bytes = await packageInputBytes(input)
     const manifest = parsePluginPackage(bytes).manifest
+    return this.runExclusive(manifest.id, () => this.installUnlocked(bytes, manifest, expected))
+  }
+
+  /** Must run while holding `runExclusive(manifest.id, ...)`. */
+  private async installUnlocked(
+    bytes: Uint8Array,
+    manifest: PluginManifest,
+    expected?: { id: string; version: string }
+  ): Promise<PluginManifest> {
     if (expected && (manifest.id !== expected.id || manifest.version !== expected.version)) {
       throw new Error("Plugin package identity does not match the market release")
     }
@@ -545,7 +577,7 @@ export class PluginHost {
     this.invalidateInstalledList()
     this.preferences.setPluginDisabled(snapshot.manifest.id, false)
     try {
-      await this.load(snapshot.manifest.id, true)
+      await this.loadSnapshot(snapshot, true)
     } catch (error) {
       await this.rollback(snapshot.manifest.id, previousSnapshot, wasDisabled)
       this.loadErrors.set(snapshot.manifest.id, errorMessage(error))
@@ -561,7 +593,9 @@ export class PluginHost {
   ): Promise<PluginManifest> {
     const existing = this.installFlights.get(expected.id)
     if (existing) return existing
-    const promise = this.downloadAndInstall(url, sha256, expected).finally(() => {
+    const promise = this.runExclusive(expected.id, () =>
+      this.downloadAndInstall(url, sha256, expected)
+    ).finally(() => {
       if (this.installFlights.get(expected.id) === promise) {
         this.installFlights.delete(expected.id)
         this.publishInstalling()
@@ -611,7 +645,13 @@ export class PluginHost {
         }
       }
       if (!bytes) throw lastError ?? new Error("Plugin download failed")
-      const manifest = await this.install(bytes, sha256, expected)
+      await verifyPackageHash(bytes, sha256)
+      // Already running inside runExclusive(expected.id) from installFromUrl.
+      const manifest = await this.installUnlocked(
+        bytes,
+        parsePluginPackage(bytes).manifest,
+        expected
+      )
       task.report("ok")
       return manifest
     } catch (error) {
@@ -649,7 +689,11 @@ export class PluginHost {
     return manifest
   }
 
-  async uninstall(id: string): Promise<void> {
+  uninstall(id: string): Promise<void> {
+    return this.runExclusive(id, () => this.uninstallUnlocked(id))
+  }
+
+  private async uninstallUnlocked(id: string): Promise<void> {
     const snapshot = await this.packages.read(id)
     if (!snapshot) throw new Error(`External plugin not found: ${id}`)
     this.invalidateInstalledList()
@@ -678,6 +722,7 @@ export class PluginHost {
     if (startupPage !== undefined && registeredRoutes.has(startupPage)) {
       this.preferences.setStartupPage(undefined)
     }
+    await this.clearBackgroundTasks(id)
     await this.packages.remove(id)
     this.invalidateInstalledList()
   }
@@ -698,6 +743,18 @@ export class PluginHost {
     this.removeStyles(id)
     this.clearOwnedAppearance(id)
     this.preferences.setPluginDisabled(id, true)
+    void this.clearBackgroundTasks(id)
+  }
+
+  /** Best-effort native background task cleanup; silently skips unsupported hosts. */
+  private async clearBackgroundTasks(id: string): Promise<void> {
+    const native = this.runtime.context.get("native") as PluginNativeService | undefined
+    if (!native) return
+    try {
+      await clearPluginBackgroundTasks(native, id)
+    } catch {
+      // Missing background.tasks@1 or native invoke failures must not block disable/uninstall.
+    }
   }
 
   private clearOwnedAppearance(id: string): void {
@@ -1018,6 +1075,7 @@ export class PluginHost {
     return { releases, ordered }
   }
 
+  /** Runs inside installUnlocked, which already holds the per-ID operation lock. */
   private async rollback(
     id: string,
     previous: PluginPackageSnapshot | undefined,
@@ -1036,7 +1094,7 @@ export class PluginHost {
     }
     await this.packages.restore(previous)
     this.invalidateInstalledList()
-    await this.load(id, true)
+    await this.loadSnapshot(previous, true)
     if (wasDisabled) {
       this.runtime.stop(id)
       this.removeStyles(id)
@@ -1375,13 +1433,25 @@ export class PluginHost {
 
 async function readResponseBytes(
   response: Response,
-  onProgress: (received: number, total: number | undefined) => void
+  onProgress: (received: number, total: number | undefined) => void,
+  maxArchiveBytes: number = DEFAULT_PLUGIN_PACKAGE_LIMITS.maxArchiveBytes
 ): Promise<Uint8Array> {
   const length = Number(response.headers.get("content-length"))
   const total = Number.isSafeInteger(length) && length > 0 ? length : undefined
+  if (total !== undefined && total > maxArchiveBytes) {
+    try {
+      await response.body?.cancel()
+    } catch {
+      // Ignore stream cancellation failures on rejected responses.
+    }
+    throw new PluginPackageError("limit", `Plugin archive exceeds ${maxArchiveBytes} bytes`)
+  }
   const reader = response.body?.getReader()
   if (!reader) {
     const bytes = new Uint8Array(await response.arrayBuffer())
+    if (bytes.byteLength > maxArchiveBytes) {
+      throw new PluginPackageError("limit", `Plugin archive exceeds ${maxArchiveBytes} bytes`)
+    }
     onProgress(bytes.byteLength, total)
     return bytes
   }
@@ -1394,12 +1464,15 @@ async function readResponseBytes(
       const { done, value } = await reader.read()
       if (done) break
       if (!value || value.byteLength === 0) continue
+      if (received + value.byteLength > maxArchiveBytes) {
+        throw new PluginPackageError("limit", `Plugin archive exceeds ${maxArchiveBytes} bytes`)
+      }
       chunks.push(value)
       received += value.byteLength
       onProgress(received, total)
     }
   } catch (error) {
-    void reader.cancel().catch(() => {})
+    await reader.cancel().catch(() => {})
     throw error
   }
 

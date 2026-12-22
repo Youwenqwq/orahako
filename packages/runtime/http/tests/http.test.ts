@@ -1,10 +1,16 @@
+import { zipSync } from "fflate"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const nativeHostMocks = vi.hoisted(() => ({
   request: vi.fn(),
 }))
 
-import { PluginHost, PluginRuntime } from "@orahako/kernel"
+import {
+  createMemoryPackageBackend,
+  PluginHost,
+  PluginPackageStore,
+  PluginRuntime,
+} from "@orahako/kernel"
 import { StatelessHttpService } from "../src"
 import {
   definePlugin,
@@ -417,13 +423,99 @@ describe("httpRuntimePlugin waterfall pipeline, proxy & native transports, and f
       expect(await resp.text()).toBe("custom-proxy-ok")
 
       const [calledUrl, calledInit] = fetchMock.mock.calls[0]!
-      expect(String(calledUrl)).toBe(
+      expect(String(calledUrl)).toBe("https://my-worker.example.com/proxy")
+      expect(new Headers(calledInit?.headers).get("x-proxy-token")).toBe("my-secret")
+      expect(new Headers(calledInit?.headers).get("x-proxy-target")).toBe(
+        "https://jwxt.ysu.edu.cn/test"
+      )
+
+      // Explicit opt-out falls back to the ?url= query parameter form.
+      await consumerHttp.send({
+        method: "GET",
+        url: "https://jwxt.ysu.edu.cn/test",
+        proxyTargetInHeader: false,
+        redirect: "manual",
+      })
+      const [optOutUrl, optOutInit] = fetchMock.mock.calls[1]!
+      expect(String(optOutUrl)).toBe(
         "https://my-worker.example.com/proxy?url=https%3A%2F%2Fjwxt.ysu.edu.cn%2Ftest"
       )
-      expect(new Headers(calledInit?.headers).get("x-proxy-token")).toBe("my-secret")
+      expect(new Headers(optOutInit?.headers).get("x-proxy-target")).toBeNull()
     } finally {
       runtime.dispose()
     }
+  })
+
+  it("propagates proxyUrl across redirect hops and uses x-proxy-target by default", async () => {
+    registerNativeHostBridge(null)
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response("", {
+          status: 302,
+          headers: { "x-proxy-status": "302", location: "/after?ticket=ST-2" },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response("ok", { status: 200, headers: { "x-proxy-status": "200" } })
+      )
+    vi.stubGlobal("fetch", fetchMock)
+
+    const proxyUrl = "https://custom-proxy.example/relay"
+    try {
+      const res = await executeStatelessTransport({
+        method: "GET",
+        url: "https://jwxt.ysu.edu.cn/login?ticket=ST-1",
+        proxyUrl,
+        redirect: "follow",
+      })
+      expect(res.status).toBe(200)
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+
+      for (const [index, target] of [
+        "https://jwxt.ysu.edu.cn/login?ticket=ST-1",
+        "https://jwxt.ysu.edu.cn/after?ticket=ST-2",
+      ].entries()) {
+        const [url, init] = fetchMock.mock.calls[index]!
+        expect(String(url)).toBe(proxyUrl)
+        expect(new Headers(init?.headers).get("x-proxy-target")).toBe(target)
+      }
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("followRedirects copies proxyUrl onto every hopRequest", async () => {
+    const seenProxyUrls: Array<string | undefined> = []
+    const res = await followRedirects(
+      {
+        method: "GET",
+        url: "https://jwxt.ysu.edu.cn/start",
+        proxyUrl: "https://worker.example/proxy",
+        redirect: "follow",
+      },
+      async (hop): Promise<HttpResponse> => {
+        seenProxyUrls.push(hop.proxyUrl)
+        if (seenProxyUrls.length === 1) {
+          return {
+            status: 302,
+            headers: { location: "https://jwxt.ysu.edu.cn/next" },
+            url: hop.url,
+            text: async () => "",
+            arrayBuffer: async () => new ArrayBuffer(0),
+          }
+        }
+        return {
+          status: 200,
+          headers: {},
+          url: hop.url,
+          text: async () => "done",
+          arrayBuffer: async () => new ArrayBuffer(0),
+        }
+      }
+    )
+    expect(res.status).toBe(200)
+    expect(seenProxyUrls).toEqual(["https://worker.example/proxy", "https://worker.example/proxy"])
   })
 
   it("captures intermediate 302 Set-Cookie headers across redirect hops in fetchWithCookieJar while invoking waterfalls and activity", async () => {
@@ -1136,17 +1228,41 @@ describe("httpRuntimePlugin waterfall pipeline, proxy & native transports, and f
     // Regression: the root service used to lack `activity` (only the scoped
     // per-plugin view had it), so `PluginHost.installFromUrl` crashed with
     // "Cannot read properties of undefined (reading 'beginTask')".
+    const encoder = new TextEncoder()
+    const zipBytes = zipSync({
+      "manifest.json": encoder.encode(
+        JSON.stringify({
+          id: "ext.root",
+          name: "root",
+          version: "1.0.0",
+          apiVersion: 1,
+          kind: "feature",
+          entry: "index.js",
+        })
+      ),
+      "index.js": encoder.encode("export default { apply() {} }\n"),
+    })
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response(new Uint8Array([1, 2, 3]), { status: 200 }))
+      vi.fn(async () => new Response(zipBytes, { status: 200 }))
     )
+    vi.spyOn(URL, "createObjectURL").mockImplementation(
+      () => `data:text/javascript;base64,${btoa("export default { apply() {} }")}`
+    )
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
     const root = new StatelessHttpService()
-    const host = new PluginHost({
-      appVersion: "0.17.0",
-      appBuild: "b-root-task",
-      composition: { id: "test.root-task", version: 1, defaults: {}, plugins: [] },
-      plugins: [],
-    })
+    const host = new PluginHost(
+      {
+        appVersion: "0.17.0",
+        appBuild: "b-root-task",
+        composition: { id: "test.root-task", version: 1, defaults: {}, plugins: [] },
+        plugins: [],
+      },
+      {
+        platformModules: {},
+        packages: new PluginPackageStore({ backend: createMemoryPackageBackend() }),
+      }
+    )
     host.runtime.context.set("http", root)
     const seen: string[] = []
     root.activity.subscribe(() => {
@@ -1155,16 +1271,11 @@ describe("httpRuntimePlugin waterfall pipeline, proxy & native transports, and f
         if (seen[seen.length - 1] !== line) seen.push(line)
       }
     })
-    vi.spyOn(host, "install").mockResolvedValue({
-      id: "ext.root",
-      name: "root",
-      version: "1.0.0",
-      apiVersion: 1,
-      kind: "feature",
-      entry: "index.js",
-    })
-
-    await host.installFromUrl("https://market.example.com/root.zip", "a".repeat(64), {
+    const copy = new Uint8Array(zipBytes.byteLength)
+    copy.set(zipBytes)
+    const digest = await crypto.subtle.digest("SHA-256", copy.buffer)
+    const sha = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("")
+    await host.installFromUrl("https://market.example.com/root.zip", sha, {
       id: "ext.root",
       version: "1.0.0",
       label: "根服务插件",
@@ -1173,9 +1284,9 @@ describe("httpRuntimePlugin waterfall pipeline, proxy & native transports, and f
     // No content-length on the stub response, so progress shows request count
     // until bytes land; the byte total stays unknown.
     expect(seen[0]).toBe("根服务插件 0/1")
-    expect(seen.at(-1)).toBe("根服务插件 3/1")
+    expect(seen.at(-1)).toBe(`根服务插件 ${zipBytes.byteLength}/1`)
     expect(root.activity.getSnapshot().tasks).toEqual([])
-    host.dispose()
+    await host.dispose()
     root.dispose()
     vi.unstubAllGlobals()
   })
@@ -1614,7 +1725,8 @@ describe("httpRuntimePlugin waterfall pipeline, proxy & native transports, and f
       })
       const sentHeaders = new Headers(fetchSpy.mock.calls[0]?.[1]?.headers)
       expect(sentHeaders.get("x-gate")).toBe("abc")
-      expect(sentHeaders.get("x-proxy-target")).toBeNull()
+      // Reserved proxyHeaders cannot spoof x-proxy-target; default header carries the real target.
+      expect(sentHeaders.get("x-proxy-target")).toBe("https://jwxt.ysu.edu.cn/api/test")
 
       // Recovered response without proxyError resolves normally.
       recover = true

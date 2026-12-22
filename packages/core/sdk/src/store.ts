@@ -38,7 +38,7 @@ export interface StoreInstance<S, A> {
   readonly source: ObservableSource<S>
   readonly hydrated: ObservableSource<boolean>
   readonly actions: BoundActions<A>
-  dispose(): void
+  dispose(): Promise<void>
 }
 
 export interface StoreDefinition<S, A> {
@@ -120,10 +120,16 @@ export function defineStore<S, A extends StoreActionsShape<NoInfer<S>>>(
         const snapshot = pendingSnapshot as S
         hasPendingSnapshot = false
         pendingSnapshot = undefined
-        const payload = JSON.stringify({
-          version: persistConfig.version ?? 1,
-          state: snapshot,
-        })
+        let payload: string
+        try {
+          payload = JSON.stringify({
+            version: persistConfig.version ?? 1,
+            state: snapshot,
+          })
+        } catch {
+          // Circular or non-serializable state must not throw out of microtasks/dispose.
+          return
+        }
         writeQueue = writeQueue
           .then(() => backend.setItem(persistConfig.key, payload))
           .catch(() => {
@@ -208,11 +214,16 @@ export function defineStore<S, A extends StoreActionsShape<NoInfer<S>>>(
           subscribe: hydratedSource.subscribe,
         },
         actions,
-        dispose() {
-          if (hasPendingSnapshot) {
-            flushPersist()
+        dispose(): Promise<void> {
+          if (!disposed) {
+            disposed = true
+            // Flush any unflushed snapshot onto the shared write queue before awaiting
+            // so tail writes from this store generation land before callers move on.
+            if (hasPendingSnapshot) {
+              flushPersist()
+            }
           }
-          disposed = true
+          return writeQueue
         },
       }
     },
