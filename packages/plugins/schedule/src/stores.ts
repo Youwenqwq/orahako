@@ -17,7 +17,12 @@ import type {
   SessionSnapshot,
   TermCalendar,
 } from "@orahako/academic-sdk"
-import { defineStore, type ScheduleDeliveryMode, type ScheduleEntry } from "@orahako/sdk"
+import {
+  defineStore,
+  type ScheduleDeliveryMode,
+  type ScheduleEntry,
+  type StoreInstance,
+} from "@orahako/sdk"
 
 export interface WidgetAssistantPosition {
   readonly x: number
@@ -56,8 +61,8 @@ export interface ScheduleSettingsState {
   readonly webcalIncludeExams: boolean
   readonly webcalIncludePersonal: boolean
   readonly webcalWriteReminders: boolean
+  readonly webcalIdentityScope: string | null
   readonly webcalReadToken: string | null
-  readonly webcalWriteToken: string | null
   readonly webcalLastSyncedAt: number | null
   readonly webcalLastSyncedCount: number | null
   readonly webcalLastSyncedHash: string | null
@@ -76,8 +81,8 @@ function clampInt(value: number, min: number, max: number, fallback: number): nu
   return Math.min(max, Math.max(min, Math.round(value)))
 }
 
-export const scheduleSettingsStore = defineStore({
-  init: (): ScheduleSettingsState => ({
+function createInitialScheduleSettingsState(): ScheduleSettingsState {
+  return {
     compactMode: false,
     widgetSyncReminderHours: 24,
     widgetShowNextDaySchedule: false,
@@ -99,8 +104,8 @@ export const scheduleSettingsStore = defineStore({
     webcalIncludeExams: true,
     webcalIncludePersonal: true,
     webcalWriteReminders: true,
+    webcalIdentityScope: null,
     webcalReadToken: null,
-    webcalWriteToken: null,
     webcalLastSyncedAt: null,
     webcalLastSyncedCount: null,
     webcalLastSyncedHash: null,
@@ -112,11 +117,26 @@ export const scheduleSettingsStore = defineStore({
     shareIncludePersonal: false,
     shareIncludeExams: false,
     shareTtlDays: 7,
-  }),
+  }
+}
+
+function migrateScheduleSettingsState(persisted: unknown): ScheduleSettingsState {
+  const initial = createInitialScheduleSettingsState()
+  if (typeof persisted !== "object" || persisted === null || Array.isArray(persisted)) {
+    return initial
+  }
+  const restored: Record<string, unknown> = { ...persisted }
+  delete restored.webcalWriteToken
+  return { ...initial, ...restored, webcalIdentityScope: null } as ScheduleSettingsState
+}
+
+export const scheduleSettingsStore = defineStore({
+  init: createInitialScheduleSettingsState,
   persist: {
     key: "schedule-settings",
     mode: "local",
-    version: 1,
+    version: 2,
+    migrate: migrateScheduleSettingsState,
   },
   actions: {
     setCompactMode(ctx, compactMode: boolean) {
@@ -250,11 +270,25 @@ export const scheduleSettingsStore = defineStore({
           : { ...prev, webcalWriteReminders: writeReminders }
       )
     },
+    setWebcalIdentityScope(ctx, identityScope: string) {
+      ctx.set((prev) =>
+        prev.webcalIdentityScope === identityScope
+          ? prev
+          : {
+              ...prev,
+              webcalIdentityScope: identityScope,
+              webcalEnabled: false,
+              webcalReadToken: null,
+              webcalLastSyncedCount: null,
+              webcalLastSyncedAt: null,
+              webcalLastSyncedHash: null,
+            }
+      )
+    },
     setWebcalPublished(
       ctx,
       payload: {
         readonly readToken: string
-        readonly writeToken: string
         readonly count: number
         readonly syncedAt: number
         readonly hash?: string
@@ -264,7 +298,6 @@ export const scheduleSettingsStore = defineStore({
         ...prev,
         webcalEnabled: true,
         webcalReadToken: payload.readToken,
-        webcalWriteToken: payload.writeToken,
         webcalLastSyncedCount: payload.count,
         webcalLastSyncedAt: payload.syncedAt,
         webcalLastSyncedHash: payload.hash ?? prev.webcalLastSyncedHash,
@@ -275,7 +308,6 @@ export const scheduleSettingsStore = defineStore({
         ...prev,
         webcalEnabled: false,
         webcalReadToken: null,
-        webcalWriteToken: null,
         webcalLastSyncedCount: null,
         webcalLastSyncedAt: null,
         webcalLastSyncedHash: null,
@@ -357,6 +389,29 @@ export const scheduleSettingsStore = defineStore({
 })
 
 export type ScheduleSettingsStoreInstance = ReturnType<typeof scheduleSettingsStore.create>
+
+export interface ScheduleWebcalSecretsState {
+  readonly writeToken: string | null
+}
+
+export const scheduleWebcalSecretsStore = defineStore({
+  init: (): ScheduleWebcalSecretsState => ({ writeToken: null }),
+  persist: {
+    key: "schedule-webcal-secrets",
+    mode: "secure",
+    version: 1,
+  },
+  actions: {
+    setWriteToken(ctx, writeToken: string | null) {
+      ctx.set((prev) => (prev.writeToken === writeToken ? prev : { writeToken }))
+    },
+  },
+})
+
+export type ScheduleWebcalSecretsStoreInstance = StoreInstance<
+  ScheduleWebcalSecretsState,
+  typeof scheduleWebcalSecretsStore.spec.actions
+>
 
 export type SchedulePatchDraft = Omit<SchedulePatch, "id" | "createdAt" | "enabled">
 
@@ -520,6 +575,7 @@ export type CustomScheduleRecurrence = "once" | "weekly" | "academic-weeks"
 
 export interface CustomScheduleItem {
   readonly id: string
+  readonly identityScope: string
   readonly kind: CustomScheduleKind
   readonly title: string
   readonly location?: string
@@ -624,6 +680,30 @@ export const scheduleCustomizationsStore = defineStore({
 export type ScheduleCustomizationsStoreInstance = ReturnType<
   typeof scheduleCustomizationsStore.create
 >
+
+export function computeScheduleIdentityScope(
+  providerSnapshot: ProviderRuntimeSnapshot,
+  sessionSnapshot: SessionSnapshot
+): string {
+  if (
+    !sessionSnapshot.hasHydrated ||
+    !sessionSnapshot.isAuthenticated ||
+    !sessionSnapshot.username
+  ) {
+    return JSON.stringify(["personal"])
+  }
+  const providerId = sessionSnapshot.activeSchoolId ?? providerSnapshot.provider?.id
+  if (!providerId) return JSON.stringify(["personal"])
+  if (providerId === "demo") return JSON.stringify(["demo"])
+  return JSON.stringify(["account", providerId, sessionSnapshot.username])
+}
+
+export function isCustomItemActiveInIdentity(
+  item: CustomScheduleItem,
+  identityScope: string
+): boolean {
+  return item.identityScope === identityScope
+}
 
 export function isCustomItemActiveInScope(item: CustomScheduleItem, scope: string | null): boolean {
   if (!item.semesterScope) return true
@@ -857,6 +937,7 @@ export function createValidatedSchedulePatch(options: {
 
 export interface EffectiveScheduleSnapshot {
   readonly scope: string | null
+  readonly identityScope: string
   readonly ready: boolean
   readonly courses: readonly ScheduleOccurrence[]
   readonly traces: readonly ScheduleTrace[]
@@ -887,14 +968,19 @@ export function computeEffectiveScheduleSnapshot(options: {
     sessionSnapshot: options.sessionSnapshot,
     semester: term?.semester,
   })
+  const identityScope = computeScheduleIdentityScope(
+    options.providerSnapshot,
+    options.sessionSnapshot
+  )
   const customizations = options.customizationsState ?? EMPTY_CUSTOMIZATIONS
   const customizationsHydrated = options.customizationsHydrated ?? true
   const patches = scope ? (options.patchesState.byScope[scope] ?? EMPTY_PATCHES) : EMPTY_PATCHES
   const overrides = scope
     ? (customizations.overridesByScope[scope] ?? EMPTY_OVERRIDES)
     : EMPTY_OVERRIDES
-  const scopedCustomItems = customizations.customItems.filter((item) =>
-    isCustomItemActiveInScope(item, scope)
+  const scopedCustomItems = customizations.customItems.filter(
+    (item) =>
+      isCustomItemActiveInIdentity(item, identityScope) && isCustomItemActiveInScope(item, scope)
   )
   const customCourses = scopedCustomItems
     .filter((item) => item.timeMode === "section" && item.recurrence !== "once")
@@ -920,6 +1006,7 @@ export function computeEffectiveScheduleSnapshot(options: {
 
   return {
     scope,
+    identityScope,
     ready,
     courses: resolved.courses,
     traces: resolved.traces,

@@ -789,10 +789,14 @@ function rawInt(raw: Record<string, unknown>, ...keys: readonly string[]): numbe
   return Math.trunc(rawNum(raw, ...keys))
 }
 
-function parseWeekList(weeksStr: string): number[] {
+export function parseWeekList(weeksStr: string): number[] {
   const result = new Set<number>()
   if (!weeksStr) return []
-  const cleaned = weeksStr.replace(/[周第\s]/g, "")
+  const odd = /(?:[（(]\s*单(?:周)?\s*[）)]|单周)/.test(weeksStr)
+  const even = /(?:[（(]\s*双(?:周)?\s*[）)]|双周)/.test(weeksStr)
+  const cleaned = weeksStr
+    .replace(/[（(]\s*[单双](?:周)?\s*[）)]|[单双]周/g, "")
+    .replace(/[周第\s]/g, "")
   const parts = cleaned.split(/[,，]/)
   for (const part of parts) {
     if (part.includes("-")) {
@@ -805,7 +809,9 @@ function parseWeekList(weeksStr: string): number[] {
       if (!isNaN(n)) result.add(n)
     }
   }
-  return Array.from(result).sort((a, b) => a - b)
+  return Array.from(result)
+    .filter((week) => (!odd || week % 2 === 1) && (!even || week % 2 === 0))
+    .sort((a, b) => a - b)
 }
 
 function buildGradeStatsRequest(opts: {

@@ -50,8 +50,10 @@ export interface ExternalProviderUpdateController {
 
 interface PendingProviderUpdate {
   readonly pluginId: string
+  readonly pluginName: string
   readonly version: string
-  readonly index: MarketplaceIndex
+  readonly zipUrl: string
+  readonly sha256: string
   readonly marketUrl: string
 }
 
@@ -179,8 +181,10 @@ export function createExternalProviderUpdateController(options: {
       if (matched) {
         pendingUpdate = {
           pluginId: current.pluginId,
+          pluginName: matched.plugin.name,
           version: matched.release.version,
-          index,
+          zipUrl: matched.release.zipUrl,
+          sha256: matched.release.sha256,
           marketUrl,
         }
         state.set({
@@ -221,23 +225,27 @@ export function createExternalProviderUpdateController(options: {
     const generation = ++actionGeneration
     state.set({ ...state.getSnapshot(), status: "updating" })
     try {
-      const installed = await packageRuntime.applyPluginBundle(
-        [target.pluginId],
-        target.index,
-        target.marketUrl
+      const installed = await packageRuntime.installFromUrl(
+        new URL(target.zipUrl, target.marketUrl).toString(),
+        target.sha256,
+        { id: target.pluginId, version: target.version, label: target.pluginName }
       )
       if (disposed || generation !== actionGeneration) return { kind: "unavailable" }
+      if (installed.version !== target.version) {
+        throw new Error(
+          `Provider update version mismatch: expected ${target.version}, landed ${installed.version}`
+        )
+      }
 
       pendingUpdate = null
-      const nextVersion = installed.version || target.version
       state.set({
         ...state.getSnapshot(),
-        installedVersion: nextVersion,
+        installedVersion: installed.version,
         latestVersion: null,
         status: "up-to-date",
       })
       await provider.initialize().catch(() => {})
-      return { kind: "updated", version: nextVersion }
+      return { kind: "updated", version: installed.version }
     } catch (error) {
       if (disposed || generation !== actionGeneration) return { kind: "unavailable" }
       state.set({ ...state.getSnapshot(), status: "error" })

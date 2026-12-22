@@ -63,11 +63,24 @@ export function gradeKey(grade: {
   return `${grade.semester ?? ""}|${grade.courseCode ?? ""}|${grade.courseName}`
 }
 
+const UNRELEASED_GRADE_TEXTS: Record<string, true> = {
+  未出分: true,
+  未发布: true,
+}
+
 export function isGradeScored(grade: {
   readonly score?: string
   readonly gradeLevel?: string
 }): boolean {
-  return Boolean(grade.score?.trim() || grade.gradeLevel?.trim())
+  const score = grade.score?.trim()
+  const gradeLevel = grade.gradeLevel?.trim()
+  if (
+    (score && UNRELEASED_GRADE_TEXTS[score]) ||
+    (gradeLevel && UNRELEASED_GRADE_TEXTS[gradeLevel])
+  ) {
+    return false
+  }
+  return Boolean(score || gradeLevel)
 }
 
 export interface PendingGrade {

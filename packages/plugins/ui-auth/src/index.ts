@@ -90,6 +90,15 @@ function isAuthExpiredError(error: unknown): boolean {
   return false
 }
 
+function isInvalidCredentialError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "AUTH_INVALID_CREDENTIAL"
+  )
+}
+
 function invokeWarmup(provider: SchoolProvider | null, auth: AuthSlice): void {
   let authWarmupRef: unknown
   if ("warmup" in auth && typeof auth.warmup === "function") {
@@ -358,9 +367,13 @@ export const authUiPlugin = definePlugin({
           toast.success(t("login.loginSuccess"))
           return
         }
+        session.setSessionExpired(true)
+        return
       } catch (error) {
+        if (!isCurrent()) return
         const limit = getProviderRateLimitDetails(error)
         if (limit) {
+          session.setSessionExpired(true)
           toast.error(
             formatRateLimitMessage(
               limit,
@@ -371,9 +384,12 @@ export const authUiPlugin = definePlugin({
           )
           return
         }
-        // Fall through to clean logout & redirect when quick relogin cannot recover session.
+        if (!isInvalidCredentialError(error)) {
+          session.setSessionExpired(true)
+          return
+        }
       }
-      if (!isCurrent()) return
+
       await provider.logout()
       router.replace({ route: "login" })
     }

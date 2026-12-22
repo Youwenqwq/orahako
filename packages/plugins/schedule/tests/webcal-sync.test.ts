@@ -7,7 +7,7 @@ import {
   type PluginStorageService,
   type ScheduleEntry,
 } from "@orahako/sdk"
-import { scheduleSettingsStore } from "../src/stores"
+import { scheduleSettingsStore, scheduleWebcalSecretsStore } from "../src/stores"
 import { WebcalFeedSyncController, type WebcalSchedulePayloadInput } from "../src/webcal-sync"
 
 function createMemoryKv(): PluginKeyValueStorage {
@@ -73,11 +73,24 @@ describe("WebcalFeedSyncController", () => {
 
   it("publishes with refresh headers, skips redundant cold-start syncs, and auto-syncs on data or option changes", async () => {
     const localBackend = createMemoryKv()
+    const secureBackend = createMemoryKv()
     const storage: PluginStorageService = {
       local: localBackend,
-      secure: createMemoryKv(),
+      secure: secureBackend,
       blobs: createMemoryBlobStorage(),
     }
+    await localBackend.setItem(
+      "schedule-settings",
+      JSON.stringify({
+        version: 1,
+        state: {
+          compactMode: true,
+          webcalEnabled: true,
+          webcalReadToken: "legacy-read-token",
+          webcalWriteToken: "legacy-plaintext-write-token",
+        },
+      })
+    )
 
     const calls: Array<{ method: string; body: Record<string, unknown> }> = []
     const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
@@ -108,13 +121,18 @@ describe("WebcalFeedSyncController", () => {
     })
 
     const settings1 = scheduleSettingsStore.create(storage)
+    const secrets1 = scheduleWebcalSecretsStore.create(storage)
+    const identityScope = createObservableSource("account:a")
     await vi.waitFor(() => {
       expect(settings1.hydrated.getSnapshot()).toBe(true)
+      expect(secrets1.hydrated.getSnapshot()).toBe(true)
     })
 
     const controller1 = new WebcalFeedSyncController({
       endpoint: "https://orahako.welain.com/api/calendar",
       settingsStore: settings1,
+      secretsStore: secrets1,
+      identityScope,
       hydratedSources: [hydratedExtra],
       dataSources: [coursesSource, entriesSource, readySource],
       resolveInput,
@@ -132,11 +150,17 @@ describe("WebcalFeedSyncController", () => {
     expect(String(calls[0]?.body.ics)).toContain("REFRESH-INTERVAL;VALUE=DURATION:PT1H\r\n")
     expect(String(calls[0]?.body.ics)).toContain("X-PUBLISHED-TTL:PT1H\r\n")
     expect(settings1.source.getSnapshot().webcalLastSyncedHash).toBeTruthy()
+    expect(secrets1.source.getSnapshot().writeToken).toBe(calls[0]?.body.writeToken)
 
     // Wait for persisted storage write
     await vi.waitFor(async () => {
       const raw = await localBackend.getItem("schedule-settings")
       expect(raw).toContain("webcalLastSyncedHash")
+      expect(raw).not.toContain("webcalWriteToken")
+      expect(raw).not.toContain("legacy-plaintext-write-token")
+      expect(raw).not.toContain(String(calls[0]?.body.writeToken))
+      const secureRaw = await secureBackend.getItem("schedule-webcal-secrets")
+      expect(secureRaw).toContain(String(calls[0]?.body.writeToken))
     })
 
     // Cold restart with identical data must NOT re-upload
@@ -144,13 +168,17 @@ describe("WebcalFeedSyncController", () => {
     calls.length = 0
 
     const settings2 = scheduleSettingsStore.create(storage)
+    const secrets2 = scheduleWebcalSecretsStore.create(storage)
     await vi.waitFor(() => {
       expect(settings2.hydrated.getSnapshot()).toBe(true)
+      expect(secrets2.hydrated.getSnapshot()).toBe(true)
     })
 
     const controller2 = new WebcalFeedSyncController({
       endpoint: "https://orahako.welain.com/api/calendar",
       settingsStore: settings2,
+      secretsStore: secrets2,
+      identityScope,
       hydratedSources: [hydratedExtra],
       dataSources: [coursesSource, entriesSource, readySource],
       resolveInput,
@@ -215,12 +243,16 @@ describe("WebcalFeedSyncController", () => {
       blobs: createMemoryBlobStorage(),
     }
     const settings = scheduleSettingsStore.create(storage)
+    const secrets = scheduleWebcalSecretsStore.create(storage)
+    const identityScope = createObservableSource("account:a")
     await vi.waitFor(() => {
       expect(settings.hydrated.getSnapshot()).toBe(true)
+      expect(secrets.hydrated.getSnapshot()).toBe(true)
     })
+    settings.actions.setWebcalIdentityScope("account:a")
+    secrets.actions.setWriteToken("existing_write_token_123456789")
     settings.actions.setWebcalPublished({
       readToken: "existing_read_token_1234567890",
-      writeToken: "existing_write_token_123456789",
       count: 1,
       syncedAt: 1,
       hash: "stale-hash",
@@ -232,6 +264,8 @@ describe("WebcalFeedSyncController", () => {
     const controller = new WebcalFeedSyncController({
       endpoint: "https://orahako.welain.com/api/calendar",
       settingsStore: settings,
+      secretsStore: secrets,
+      identityScope,
       dataSources: [dataSource],
       resolveInput: () => ({
         courses: [sampleCourse],
@@ -258,8 +292,11 @@ describe("WebcalFeedSyncController", () => {
       blobs: createMemoryBlobStorage(),
     }
     const settings = scheduleSettingsStore.create(storage)
+    const secrets = scheduleWebcalSecretsStore.create(storage)
+    const identityScope = createObservableSource("account:a")
     await vi.waitFor(() => {
       expect(settings.hydrated.getSnapshot()).toBe(true)
+      expect(secrets.hydrated.getSnapshot()).toBe(true)
     })
 
     const personalEntry: ScheduleEntry = {
@@ -293,6 +330,8 @@ describe("WebcalFeedSyncController", () => {
     const controller = new WebcalFeedSyncController({
       endpoint: "https://orahako.welain.com/api/calendar",
       settingsStore: settings,
+      secretsStore: secrets,
+      identityScope,
       dataSources: [],
       resolveInput: () => ({
         courses: [sampleCourse, customCourse],
@@ -331,12 +370,16 @@ describe("WebcalFeedSyncController", () => {
       blobs: createMemoryBlobStorage(),
     }
     const settings = scheduleSettingsStore.create(storage)
+    const secrets = scheduleWebcalSecretsStore.create(storage)
+    const identityScope = createObservableSource("account:a")
     await vi.waitFor(() => {
       expect(settings.hydrated.getSnapshot()).toBe(true)
+      expect(secrets.hydrated.getSnapshot()).toBe(true)
     })
+    settings.actions.setWebcalIdentityScope("account:a")
+    secrets.actions.setWriteToken("existing_write_token_123456789")
     settings.actions.setWebcalPublished({
       readToken: "existing_read_token_1234567890",
-      writeToken: "existing_write_token_123456789",
       count: 1,
       syncedAt: 1,
       hash: "stale-hash",
@@ -347,6 +390,8 @@ describe("WebcalFeedSyncController", () => {
     const controller = new WebcalFeedSyncController({
       endpoint: "https://orahako.welain.com/api/calendar",
       settingsStore: settings,
+      secretsStore: secrets,
+      identityScope,
       isAllowed: () => false,
       dataSources: [dataSource],
       resolveInput: () => ({
@@ -368,6 +413,97 @@ describe("WebcalFeedSyncController", () => {
     await expect(controller.publish()).rejects.toThrow("onlineServices.cloudHostingDisabled")
     expect(fetchSpy).not.toHaveBeenCalled()
 
+    controller.dispose()
+  })
+
+  it("clears tokens on identity switches, cancels debounce, and ignores late sync responses", async () => {
+    const storage: PluginStorageService = {
+      local: createMemoryKv(),
+      secure: createMemoryKv(),
+      blobs: createMemoryBlobStorage(),
+    }
+    const settings = scheduleSettingsStore.create(storage)
+    const secrets = scheduleWebcalSecretsStore.create(storage)
+    const identityScope = createObservableSource("account:a")
+    await vi.waitFor(() => {
+      expect(settings.hydrated.getSnapshot()).toBe(true)
+      expect(secrets.hydrated.getSnapshot()).toBe(true)
+    })
+    settings.actions.setWebcalIdentityScope("account:a")
+
+    const deferredResponse = Promise.withResolvers<Response>()
+    const fetchSpy = vi.fn(() => deferredResponse.promise)
+    const dataSource = createObservableSource(0)
+    const controller = new WebcalFeedSyncController({
+      endpoint: "https://orahako.welain.com/api/calendar",
+      settingsStore: settings,
+      secretsStore: secrets,
+      identityScope,
+      dataSources: [dataSource],
+      resolveInput: () => ({
+        courses: [sampleCourse],
+        extraEntries: [],
+        periods: samplePeriods,
+        currentWeek: sampleWeek,
+        calendar: sampleCalendar,
+        ready: true,
+      }),
+      fetchImpl: fetchSpy as unknown as typeof fetch,
+      debounceMs: 20,
+    })
+
+    secrets.actions.setWriteToken("write-a")
+    settings.actions.setWebcalPublished({
+      readToken: "read-a",
+      count: 1,
+      syncedAt: 1,
+      hash: "hash-a",
+    })
+    const pendingSync = controller.syncAuto()
+    await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1))
+
+    identityScope.set("account:b")
+    expect(settings.source.getSnapshot()).toMatchObject({
+      webcalIdentityScope: "account:b",
+      webcalEnabled: false,
+      webcalReadToken: null,
+      webcalLastSyncedAt: null,
+      webcalLastSyncedCount: null,
+      webcalLastSyncedHash: null,
+    })
+    expect(secrets.source.getSnapshot().writeToken).toBeNull()
+    expect(controller.status.getSnapshot()).toEqual({
+      syncing: false,
+      lastSyncedCount: null,
+      lastSyncedAt: null,
+      error: null,
+    })
+
+    deferredResponse.resolve(new Response(JSON.stringify({ ok: true }), { status: 200 }))
+    await pendingSync
+    expect(settings.source.getSnapshot().webcalReadToken).toBeNull()
+    expect(settings.source.getSnapshot().webcalLastSyncedHash).toBeNull()
+    expect(secrets.source.getSnapshot().writeToken).toBeNull()
+
+    vi.useFakeTimers()
+    secrets.actions.setWriteToken("write-b")
+    settings.actions.setWebcalPublished({
+      readToken: "read-b",
+      count: 1,
+      syncedAt: 2,
+      hash: "hash-b",
+    })
+    dataSource.set(1)
+    identityScope.set("demo")
+    await vi.advanceTimersByTimeAsync(60)
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+    expect(settings.source.getSnapshot().webcalIdentityScope).toBe("demo")
+    expect(settings.source.getSnapshot().webcalReadToken).toBeNull()
+    expect(secrets.source.getSnapshot().writeToken).toBeNull()
+
+    identityScope.set("account:b")
+    expect(settings.source.getSnapshot().webcalReadToken).toBeNull()
+    expect(secrets.source.getSnapshot().writeToken).toBeNull()
     controller.dispose()
   })
 })

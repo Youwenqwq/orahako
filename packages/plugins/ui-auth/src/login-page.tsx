@@ -625,6 +625,7 @@ export const LoginPage: SlotComponent<LoginPageProps> = (props) => {
   const [loading, setLoading] = useState(false)
   const [loginSucceeded, setLoginSucceeded] = useState(false)
   const [countdown, setCountdown] = useState(0)
+  const loginRedirectedRef = useRef(false)
 
   // Step 2: Inline MFA coordination
   const [mfaProvider, setMfaProvider] = useState<SchoolProvider | null>(null)
@@ -730,6 +731,8 @@ export const LoginPage: SlotComponent<LoginPageProps> = (props) => {
     const generation = ++captchaRequestGenerationRef.current
     if (!activeSchoolId || loginMethod !== WEB_LOGIN_METHOD) return
 
+    if (session.isAuthenticated || loginSucceeded) return
+
     const auth = getSlice(providerSnap.provider, "auth")
     const mode = auth?.captchaMode ?? "on-demand"
     if (mode === "none") {
@@ -771,7 +774,14 @@ export const LoginPage: SlotComponent<LoginPageProps> = (props) => {
         captchaRequestGenerationRef.current += 1
       }
     }
-  }, [activeSchoolId, providerSnap.provider, providerSnap.generation, loginMethod])
+  }, [
+    activeSchoolId,
+    providerSnap.provider,
+    providerSnap.generation,
+    loginMethod,
+    session.isAuthenticated,
+    loginSucceeded,
+  ])
 
   useEffect(() => {
     if (loginMethod !== WEB_LOGIN_METHOD && !loginMethods.includes(loginMethod)) {
@@ -779,6 +789,16 @@ export const LoginPage: SlotComponent<LoginPageProps> = (props) => {
       setMethodBusy(false)
     }
   }, [loginMethod, loginMethods])
+
+  useEffect(() => {
+    if (!session.isAuthenticated) {
+      loginRedirectedRef.current = false
+      return
+    }
+    if (loginSucceeded || loginRedirectedRef.current) return
+    loginRedirectedRef.current = true
+    props.redirectAfterLogin()
+  }, [loginSucceeded, props.redirectAfterLogin, session.isAuthenticated])
 
   useEffect(() => {
     if (!loginSucceeded) return

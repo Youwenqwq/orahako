@@ -93,12 +93,15 @@ import {
 import "./slots"
 import {
   computeEffectiveScheduleSnapshot,
+  computeScheduleIdentityScope,
   createSchedulePatchMutators,
   customItemToOverlayEntry,
+  isCustomItemActiveInIdentity,
   scheduleCustomizationsStore,
   schedulePatchesStore,
   scheduleSettingsStore,
   scheduleViewStore,
+  scheduleWebcalSecretsStore,
   type ActivePatchManager,
   type CustomScheduleItem,
   type CustomScheduleKind,
@@ -345,6 +348,7 @@ export const schedulePlugin = definePlugin({
     ctx.set("schedule", registry)
 
     const settingsStore = scheduleSettingsStore.create(storage)
+    const webcalSecretsStore = scheduleWebcalSecretsStore.create(storage)
     const assistantMedia = new AssistantMediaController(storage.blobs)
     let lastAssistantImage = settingsStore.source.getSnapshot().widgetAssistantImage
     const unsubscribeAssistantMedia = settingsStore.source.subscribe(() => {
@@ -358,18 +362,37 @@ export const schedulePlugin = definePlugin({
     const customizationsStore = scheduleCustomizationsStore.create(storage)
     const viewStore = scheduleViewStore.create()
     const minuteClock = createMinuteClockSource()
+    const providerStateSource = provider?.state ?? STATIC_PROVIDER_SOURCE
+    const sessionStateSource = session?.state ?? STATIC_SESSION_SOURCE
+    const getIdentityScope = (): string =>
+      computeScheduleIdentityScope(
+        providerStateSource.getSnapshot(),
+        sessionStateSource.getSnapshot()
+      )
+    const webcalIdentityScope = createObservableSource(getIdentityScope())
 
     // Register personal free-time & single-date custom items as a first-class schedule source.
     const personalEntriesSource = createObservableSource<readonly ScheduleEntry[]>([])
     const publishPersonalEntries = (): void => {
       if (disposed) return
-      const items = customizationsStore.source.getSnapshot().customItems
+      const identityScope = getIdentityScope()
+      const items = customizationsStore.source
+        .getSnapshot()
+        .customItems.filter((item) => isCustomItemActiveInIdentity(item, identityScope))
       const entries = items
         .map((item) => customItemToOverlayEntry(item, SCHEDULE_PLUGIN_ID))
         .filter((entry): entry is ScheduleEntry => entry !== null)
       personalEntriesSource.set(entries)
     }
-    const detachPersonalSource = customizationsStore.source.subscribe(publishPersonalEntries)
+    const handleIdentityChange = (): void => {
+      webcalIdentityScope.set(getIdentityScope())
+      publishPersonalEntries()
+    }
+    const personalSubscriptions = [
+      customizationsStore.source.subscribe(publishPersonalEntries),
+      providerStateSource.subscribe(handleIdentityChange),
+      sessionStateSource.subscribe(handleIdentityChange),
+    ]
     publishPersonalEntries()
 
     const ownSchedule = registry.createScopedFacade(ctx, scheduleManifest)
@@ -380,8 +403,6 @@ export const schedulePlugin = definePlugin({
       entries: personalEntriesSource,
     })
 
-    const providerStateSource = provider?.state ?? STATIC_PROVIDER_SOURCE
-    const sessionStateSource = session?.state ?? STATIC_SESSION_SOURCE
     const staticCoursesSource = createStaticQuerySource<Course[]>()
     const staticWeekSource = createStaticQuerySource<CurrentWeek>()
     const staticCalendarSource = createStaticQuerySource<TermCalendar>()
@@ -869,6 +890,8 @@ export const schedulePlugin = definePlugin({
       ? new WebcalFeedSyncController({
           endpoint: calendarFeedEndpoint,
           settingsStore,
+          secretsStore: webcalSecretsStore,
+          identityScope: webcalIdentityScope,
           isAllowed: isCloudHostingEnabled,
           fetchImpl: webcalFetch,
           hydratedSources: [patchesStore.hydrated, customizationsStore.hydrated],
@@ -1346,7 +1369,7 @@ export const schedulePlugin = definePlugin({
       unsubscribeAssistantMedia()
       assistantMedia.dispose()
       for (const unsubscribe of baseSubscriptions) unsubscribe()
-      detachPersonalSource()
+      for (const unsubscribe of personalSubscriptions) unsubscribe()
       minuteClock.dispose()
       webcalController?.dispose()
       registry.dispose()
@@ -1356,6 +1379,7 @@ export const schedulePlugin = definePlugin({
         viewStore.dispose()
         customizationsStore.dispose()
         patchesStore.dispose()
+        webcalSecretsStore.dispose()
         settingsStore.dispose()
       }
     })

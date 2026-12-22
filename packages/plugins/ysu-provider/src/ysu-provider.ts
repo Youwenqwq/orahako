@@ -258,8 +258,11 @@ export function createYsuSchoolProvider(source: YSUContextSource): YsuSchoolProv
     async resetLoginSession(): Promise<void> {
       await runtime.auth.resetLoginSession()
     },
-    getCaptchaUrl(): string | null {
+    async getCaptchaUrl(): Promise<string | null> {
       return runtime.auth.getCaptchaUrl()
+    },
+    async refreshCaptcha(): Promise<string | null> {
+      return runtime.auth.refreshCaptcha()
     },
     async checkCaptchaNeeded(username: string): Promise<boolean> {
       return runtime.auth.checkCaptchaNeeded(username)
@@ -946,8 +949,20 @@ export function createYsuSchoolProvider(source: YSUContextSource): YsuSchoolProv
       }
       runtime.lifecycle.disposeSession()
     },
+    resetDerivedSessions(): void {
+      lifecycleGeneration += 1
+      initialized = false
+      initializedCredential = undefined
+      pendingInit = null
+      runtime.lifecycle.resetDerivedSessions()
+    },
     async relogin(options): Promise<boolean> {
-      return runtime.relogin.reloginYSU(options)
+      const renewed = await runtime.relogin.reloginYSU(options)
+      if (renewed) {
+        initialized = true
+        initializedCredential = runtime.ctx.session.getSnapshot().credential
+      }
+      return renewed
     },
   })
 }

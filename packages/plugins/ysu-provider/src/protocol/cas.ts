@@ -547,6 +547,7 @@ export interface CASProtocol {
   prepareLogin(): Promise<void>
   isAuthenticated(): Promise<boolean>
   credential(): Promise<CASCredential>
+  getCaptchaDataUrl(): Promise<string>
   checkCaptchaNeeded(username: string): Promise<boolean>
   loginStep1(
     username: string,
@@ -911,6 +912,22 @@ export function createCAS(ctx: YSUContext): CASProtocol {
 
   async function credential(): Promise<CASCredential> {
     return CASCredential.fromJar(casJar, ctx.urls.casCookieDomain)
+  }
+
+  async function getCaptchaDataUrl(): Promise<string> {
+    const resp = await _fetch({
+      method: "GET",
+      url: ctx.urls.cas.captcha,
+      redirect: "manual",
+      timeoutMs: Math.min(timeoutMs, 10_000),
+    })
+    if (resp.status !== 200) {
+      throw new CASProtocolError(`CAS captcha request returned HTTP ${resp.status}`)
+    }
+    const contentType = headerSingle(resp.headers, "content-type")?.split(";", 1)[0]?.trim()
+    const mime = contentType?.startsWith("image/") ? contentType : "image/jpeg"
+    const bytes = new Uint8Array(await resp.arrayBuffer())
+    return `data:${mime};base64,${bytesToBase64(bytes)}`
   }
 
   async function checkCaptchaNeeded(username: string): Promise<boolean> {
@@ -1942,6 +1959,7 @@ export function createCAS(ctx: YSUContext): CASProtocol {
     prepareLogin,
     isAuthenticated,
     credential,
+    getCaptchaDataUrl,
     checkCaptchaNeeded,
     loginStep1,
     requestMFACode,

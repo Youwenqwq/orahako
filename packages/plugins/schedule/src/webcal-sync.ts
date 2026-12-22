@@ -2,7 +2,7 @@ import { buildCalendarSyncEvents, serializeCalendarIcs } from "@orahako/academic
 import type { ClassPeriod, Course, CurrentWeek, TermCalendar } from "@orahako/academic-sdk"
 import { createObservableSource, type ObservableSource, type ScheduleEntry } from "@orahako/sdk"
 
-import type { ScheduleSettingsStoreInstance } from "./stores"
+import type { ScheduleSettingsStoreInstance, ScheduleWebcalSecretsStoreInstance } from "./stores"
 
 export interface WebcalSyncStatus {
   readonly syncing: boolean
@@ -26,6 +26,8 @@ export interface WebcalSchedulePayloadInput {
 export interface WebcalFeedSyncControllerOptions {
   readonly endpoint: string
   readonly settingsStore: ScheduleSettingsStoreInstance
+  readonly secretsStore: ScheduleWebcalSecretsStoreInstance
+  readonly identityScope: ObservableSource<string>
   readonly hydratedSources?: readonly ObservableSource<boolean>[]
   readonly dataSources: readonly ObservableSource<unknown>[]
   readonly resolveInput: (mode: "auto" | "manual") => WebcalSchedulePayloadInput
@@ -61,6 +63,8 @@ export class WebcalFeedSyncController {
   })
   private readonly endpoint: string
   private readonly settingsStore: ScheduleSettingsStoreInstance
+  private readonly secretsStore: ScheduleWebcalSecretsStoreInstance
+  private readonly identityScopeSource: ObservableSource<string>
   private readonly hydratedSources: readonly ObservableSource<boolean>[]
   private readonly resolveInput: (mode: "auto" | "manual") => WebcalSchedulePayloadInput
   private readonly isAllowed: () => boolean
@@ -92,6 +96,8 @@ export class WebcalFeedSyncController {
     }
     this.endpoint = options.endpoint
     this.settingsStore = options.settingsStore
+    this.secretsStore = options.secretsStore
+    this.identityScopeSource = options.identityScope
     this.hydratedSources = options.hydratedSources ?? []
     this.resolveInput = options.resolveInput
     this.isAllowed = options.isAllowed ?? (() => true)
@@ -121,6 +127,7 @@ export class WebcalFeedSyncController {
     }
 
     this.attachSubscriptions(options.dataSources)
+    this.bindIdentityScope()
     if (initial.webcalEnabled) {
       this.scheduleAutoSync()
     }
@@ -128,7 +135,37 @@ export class WebcalFeedSyncController {
 
   private isHydrated(): boolean {
     if (!this.settingsStore.hydrated.getSnapshot()) return false
+    if (!this.secretsStore.hydrated.getSnapshot()) return false
     return this.hydratedSources.every((source) => source.getSnapshot())
+  }
+
+  private isIdentityBound(): boolean {
+    return (
+      this.settingsStore.source.getSnapshot().webcalIdentityScope ===
+      this.identityScopeSource.getSnapshot()
+    )
+  }
+
+  private resetStatus(): void {
+    this.statusSource.set({
+      syncing: false,
+      lastSyncedCount: null,
+      lastSyncedAt: null,
+      error: null,
+    })
+  }
+
+  private bindIdentityScope(): void {
+    if (!this.settingsStore.hydrated.getSnapshot()) return
+    const identityScope = this.identityScopeSource.getSnapshot()
+    if (this.settingsStore.source.getSnapshot().webcalIdentityScope === identityScope) return
+
+    this.cancelDebounce()
+    this.revision += 1
+    this.lastSyncedHash = ""
+    this.settingsStore.actions.setWebcalIdentityScope(identityScope)
+    this.secretsStore.actions.setWriteToken(null)
+    this.resetStatus()
   }
 
   private cancelDebounce(): void {
@@ -205,9 +242,10 @@ export class WebcalFeedSyncController {
     const settings = this.settingsStore.source.getSnapshot()
     if (
       !this.isAllowed() ||
+      !this.isIdentityBound() ||
       !settings.webcalEnabled ||
       !settings.webcalReadToken ||
-      !settings.webcalWriteToken
+      !this.secretsStore.source.getSnapshot().writeToken
     ) {
       this.cancelDebounce()
       return
@@ -229,11 +267,13 @@ export class WebcalFeedSyncController {
       if (!this.isHydrated()) return
 
       const current = this.settingsStore.source.getSnapshot()
+      const currentWriteToken = this.secretsStore.source.getSnapshot().writeToken
       if (
         !this.isAllowed() ||
+        !this.isIdentityBound() ||
         !current.webcalEnabled ||
         !current.webcalReadToken ||
-        !current.webcalWriteToken
+        !currentWriteToken
       ) {
         return
       }
@@ -259,7 +299,7 @@ export class WebcalFeedSyncController {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             readToken: current.webcalReadToken,
-            writeToken: current.webcalWriteToken,
+            writeToken: currentWriteToken,
             ics: payload.ics,
           }),
         })
@@ -270,9 +310,9 @@ export class WebcalFeedSyncController {
         if (this.disposed || revision !== this.revision) return
         const syncedAt = this.now().getTime()
         this.lastSyncedHash = payload.hash
+        this.secretsStore.actions.setWriteToken(currentWriteToken)
         this.settingsStore.actions.setWebcalPublished({
           readToken: current.webcalReadToken,
-          writeToken: current.webcalWriteToken,
           count: payload.count,
           syncedAt,
           hash: payload.hash,
@@ -300,13 +340,18 @@ export class WebcalFeedSyncController {
   }> {
     const rotate = options.rotate === true
     this.cancelDebounce()
+    this.bindIdentityScope()
     const revision = ++this.revision
     return this.enqueue(async () => {
+      if (this.disposed || revision !== this.revision || !this.isIdentityBound()) {
+        return { readToken: "", count: 0 }
+      }
       if (!this.isAllowed()) {
         throw new Error("onlineServices.cloudHostingDisabled")
       }
       const payload = this.buildPayload("manual")
       const current = this.settingsStore.source.getSnapshot()
+      const currentWriteToken = this.secretsStore.source.getSnapshot().writeToken
       if (!payload.ready || payload.count === 0) {
         return { readToken: current.webcalReadToken ?? "", count: 0 }
       }
@@ -318,21 +363,20 @@ export class WebcalFeedSyncController {
       })
 
       try {
-        if (rotate && current.webcalReadToken && current.webcalWriteToken) {
+        if (rotate && current.webcalReadToken && currentWriteToken) {
           await this.fetchImpl(this.endpoint, {
             method: "DELETE",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               readToken: current.webcalReadToken,
-              writeToken: current.webcalWriteToken,
+              writeToken: currentWriteToken,
             }),
           }).catch(() => {})
         }
 
         const readToken =
           !rotate && current.webcalReadToken ? current.webcalReadToken : this.generateToken()
-        const writeToken =
-          !rotate && current.webcalWriteToken ? current.webcalWriteToken : this.generateToken()
+        const writeToken = !rotate && currentWriteToken ? currentWriteToken : this.generateToken()
 
         const response = await this.fetchImpl(this.endpoint, {
           method: "PUT",
@@ -347,9 +391,9 @@ export class WebcalFeedSyncController {
         const syncedAt = this.now().getTime()
         if (!this.disposed && revision === this.revision) {
           this.lastSyncedHash = payload.hash
+          this.secretsStore.actions.setWriteToken(writeToken)
           this.settingsStore.actions.setWebcalPublished({
             readToken,
-            writeToken,
             count: payload.count,
             syncedAt,
             hash: payload.hash,
@@ -377,28 +421,26 @@ export class WebcalFeedSyncController {
 
   deleteFeed(): Promise<void> {
     this.cancelDebounce()
-    this.revision += 1
+    const revision = ++this.revision
     this.lastSyncedHash = ""
     return this.enqueue(async () => {
+      if (this.disposed || revision !== this.revision) return
       const current = this.settingsStore.source.getSnapshot()
-      if (current.webcalReadToken && current.webcalWriteToken) {
+      const currentWriteToken = this.secretsStore.source.getSnapshot().writeToken
+      if (current.webcalReadToken && currentWriteToken) {
         await this.fetchImpl(this.endpoint, {
           method: "DELETE",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             readToken: current.webcalReadToken,
-            writeToken: current.webcalWriteToken,
+            writeToken: currentWriteToken,
           }),
         }).catch(() => {})
       }
-      if (!this.disposed) {
+      if (!this.disposed && revision === this.revision) {
         this.settingsStore.actions.clearWebcal()
-        this.statusSource.set({
-          syncing: false,
-          lastSyncedCount: null,
-          lastSyncedAt: null,
-          error: null,
-        })
+        this.secretsStore.actions.setWriteToken(null)
+        this.resetStatus()
       }
     })
   }
@@ -441,7 +483,15 @@ export class WebcalFeedSyncController {
           this.scheduleAutoSync()
         }
       }),
+      this.identityScopeSource.subscribe(() => {
+        this.bindIdentityScope()
+      }),
+      this.secretsStore.hydrated.subscribe(() => {
+        this.bindIdentityScope()
+        this.scheduleAutoSync()
+      }),
       this.settingsStore.hydrated.subscribe(() => {
+        this.bindIdentityScope()
         const snap = this.settingsStore.source.getSnapshot()
         if (
           this.statusSource.getSnapshot().lastSyncedAt === null &&

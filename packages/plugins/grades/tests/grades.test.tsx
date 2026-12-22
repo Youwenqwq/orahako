@@ -69,6 +69,7 @@ import {
   gradeGachaStore,
   gradeKey,
   gradesSettingsStore,
+  isGradeScored,
   resolveDisplayedGpa,
   resolvePrimaryGpa,
 } from "../src/store"
@@ -579,6 +580,14 @@ describe("@orahako/plugin-grades export discipline, gacha store & runtime integr
     expect(gradesPlugin.optionalInject).toEqual(["overview", "haptics"])
   })
 
+  it("excludes unreleased grades without treating actual five-level grades as unscored", () => {
+    expect(isGradeScored({ score: "  " })).toBe(false)
+    expect(isGradeScored({ score: "未出分" })).toBe(false)
+    expect(isGradeScored({ gradeLevel: "未发布" })).toBe(false)
+    expect(isGradeScored({ gradeLevel: "优秀" })).toBe(true)
+    expect(isGradeScored({ gradeLevel: "不及格" })).toBe(true)
+  })
+
   it("maintains per-username gacha revealed keys in gradeGachaStore without cross-account leakage", async () => {
     const localBackend = createMemoryStorage()
     const storage = {
@@ -1040,6 +1049,30 @@ describe("@orahako/plugin-grades export discipline, gacha store & runtime integr
     await act(async () => router.push({ route: "grades" }))
     expect(sortButtonsIn(header)).toHaveLength(1)
 
+    const unreleasedGrade: Grade = {
+      ...SAMPLE_GRADES[1]!,
+      courseName: "尚未出分课程",
+      courseCode: "PENDING100",
+      score: "未出分",
+      numericScore: 0,
+      gradeLevel: "",
+      gradePoint: undefined,
+      numericGradePoint: undefined,
+      isPass: false,
+    }
+    liveGrades = [...SAMPLE_GRADES, unreleasedGrade]
+    await act(async () => {
+      queryService.invalidate({ feature: "grades" })
+    })
+    await vi.waitFor(() => {
+      const card = main.findAll(
+        (node) => node.getAttribute("data-grade-card") === "尚未出分课程"
+      )[0]
+      expect(card).toBeDefined()
+      expect(card?.textContent).toContain("未出分")
+      expect(card?.textContent).not.toContain("未通过")
+    })
+
     // Render GradesSettingsPanel category via ContributionOutlet
     const settingsHtml = renderToStaticMarkup(
       <ContributionOutlet entry={gradesCategory} slots={slots} i18n={i18n} />
@@ -1055,6 +1088,7 @@ describe("@orahako/plugin-grades export discipline, gacha store & runtime integr
     await vi.waitFor(() => {
       expect(dom.container.textContent).toContain("近期成绩")
       expect(dom.container.textContent).toContain("抽象代数")
+      expect(dom.container.textContent).not.toContain("尚未出分课程")
     })
     const openBtn = dom.container.findAll(
       (n) => n.getAttribute("aria-label") === "查看全部成绩"

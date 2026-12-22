@@ -23,7 +23,8 @@ type ControllableProvider = SchoolProvider & {
   reset: Mock<() => Promise<void>>
   logout: Mock<() => Promise<void>>
   dispose: Mock<() => Promise<void>>
-  relogin: Mock<() => Promise<boolean>>
+  resetDerivedSessions: Mock<() => void>
+  relogin: Mock<(options?: { silent?: boolean }) => Promise<boolean>>
 }
 
 function makeProvider(id: string, name = id): ControllableProvider {
@@ -31,7 +32,8 @@ function makeProvider(id: string, name = id): ControllableProvider {
   const reset = vi.fn(async () => {})
   const logout = vi.fn(async () => {})
   const dispose = vi.fn(async () => {})
-  const relogin = vi.fn(async () => true)
+  const resetDerivedSessions = vi.fn()
+  const relogin = vi.fn(async (_options?: { silent?: boolean }) => true)
 
   const base = defineSchoolProvider({
     id,
@@ -42,9 +44,10 @@ function makeProvider(id: string, name = id): ControllableProvider {
     reset,
     logout,
     dispose,
+    resetDerivedSessions,
     relogin,
   })
-  return { ...base, initialize, reset, logout, dispose, relogin }
+  return { ...base, initialize, reset, logout, dispose, resetDerivedSessions, relogin }
 }
 
 function makeMockSession(initialSchoolId: string | null = null): SessionService {
@@ -79,8 +82,15 @@ function makeMockSession(initialSchoolId: string | null = null): SessionService 
     setSessionExpired: vi.fn((expired: boolean) => {
       state.set((prev) => ({ ...prev, sessionExpired: expired }))
     }),
-    setArtifact: vi.fn(),
-    getArtifact: () => null,
+    setArtifact: vi.fn((key: string, value: string | null) => {
+      state.set((prev) => {
+        const artifacts = { ...prev.artifacts }
+        if (value === null) delete artifacts[key]
+        else artifacts[key] = value
+        return { ...prev, artifacts }
+      })
+    }),
+    getArtifact: (key: string) => state.getSnapshot().artifacts[key] ?? null,
     createCookieJar: vi.fn(),
     fetchWithJar: vi.fn(),
   }
@@ -327,6 +337,91 @@ describe("ProviderRuntime & providerRuntimePlugin", () => {
     })
 
     kernel.dispose()
+  })
+
+  it("resets derived sessions on credential identity changes but not artifact-only writes", async () => {
+    const registry = new ProviderPluginRegistry()
+    const ysu = makeProvider("ysu")
+    registry.registerProvider("ysu", () => ysu)
+    const session = makeMockSession("ysu")
+    const runtime = new ProviderRuntime({ ctx: new Context(), registry, session })
+    await runtime.initialize()
+    ysu.initialize.mockClear()
+
+    session.setArtifact(REMEMBERED_USERNAME_ARTIFACT, "user1")
+    expect(ysu.resetDerivedSessions).not.toHaveBeenCalled()
+    expect(runtime.getSnapshot().status).toBe("ready")
+
+    const generation = runtime.getSnapshot().generation
+    session.setCredential({ schoolId: "ysu", credential: "next", username: "user2" })
+    expect(ysu.resetDerivedSessions).toHaveBeenCalledTimes(1)
+    expect(runtime.getSnapshot()).toMatchObject({
+      status: "initializing",
+      provider: ysu,
+      generation: generation + 1,
+    })
+
+    await runtime.initialize()
+    expect(ysu.initialize).toHaveBeenCalledTimes(1)
+    expect(runtime.getSnapshot().status).toBe("ready")
+
+    await runtime.dispose()
+    session.setCredential({ schoolId: "ysu", credential: "later", username: "user3" })
+    expect(ysu.resetDerivedSessions).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not invalidate its own generation when provider relogin renews the credential", async () => {
+    const registry = new ProviderPluginRegistry()
+    const ysu = makeProvider("ysu")
+    registry.registerProvider("ysu", () => ysu)
+    const session = makeMockSession("ysu")
+    ysu.relogin.mockImplementationOnce(async () => {
+      session.setCredential({ schoolId: "ysu", credential: "renewed", username: "user1" })
+      return true
+    })
+    const runtime = new ProviderRuntime({ ctx: new Context(), registry, session })
+    await runtime.initialize()
+    ysu.initialize.mockClear()
+    const generation = runtime.getSnapshot().generation
+
+    await expect(runtime.relogin()).resolves.toBe(true)
+    expect(ysu.resetDerivedSessions).not.toHaveBeenCalled()
+    expect(runtime.getSnapshot()).toMatchObject({ status: "ready", generation })
+    await runtime.initialize()
+    expect(ysu.initialize).not.toHaveBeenCalled()
+    await runtime.dispose()
+  })
+
+  it("keeps relogin modes separate and propagates invalid-credential failures", async () => {
+    const registry = new ProviderPluginRegistry()
+    const ysu = makeProvider("ysu")
+    registry.registerProvider("ysu", () => ysu)
+    const session = makeMockSession("ysu")
+    const interactive = Promise.withResolvers<boolean>()
+    const silent = Promise.withResolvers<boolean>()
+    ysu.relogin.mockImplementation((options) =>
+      options?.silent ? silent.promise : interactive.promise
+    )
+    const runtime = new ProviderRuntime({ ctx: new Context(), registry, session })
+    await runtime.initialize()
+
+    const interactiveAttempt = runtime.relogin()
+    const silentAttempt = runtime.relogin({ silent: true })
+    await vi.waitFor(() => expect(ysu.relogin).toHaveBeenCalledTimes(2))
+    silent.resolve(false)
+    interactive.resolve(true)
+    await expect(silentAttempt).resolves.toBe(false)
+    await expect(interactiveAttempt).resolves.toBe(true)
+
+    ysu.relogin.mockRejectedValueOnce(
+      Object.assign(new Error("wrong password"), {
+        code: ProviderErrorCode.AUTH_INVALID_CREDENTIAL,
+      })
+    )
+    await expect(runtime.relogin()).rejects.toMatchObject({
+      code: ProviderErrorCode.AUTH_INVALID_CREDENTIAL,
+    })
+    await runtime.dispose()
   })
 
   it("prefers external relogin handlers, persists renewed credential and artifacts, and falls back to provider.relogin", async () => {

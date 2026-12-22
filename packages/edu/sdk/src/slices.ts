@@ -246,6 +246,8 @@ export interface SchoolProvider {
    * log out remotely or clear shared query/session/native state.
    */
   dispose(): Promise<void>
+  /** Drops account-derived protocol state without remote logout or credential changes. */
+  resetDerivedSessions?(): void
   relogin(options?: ProviderReloginOptions): Promise<boolean>
 }
 

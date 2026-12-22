@@ -41,7 +41,13 @@ export function resolveGradeLetter(
   item: GradeLetterCandidate,
   scale?: ProviderGradeScale
 ): GradeLetter {
-  const numeric = item.numericScore ?? (item.score !== undefined ? Number(item.score) : Number.NaN)
+  const scoreText = item.score?.trim()
+  const numeric =
+    item.numericScore !== undefined && Number.isFinite(item.numericScore)
+      ? item.numericScore
+      : scoreText
+        ? Number(scoreText)
+        : Number.NaN
   if (Number.isFinite(numeric) && scale) {
     return scale.letterOfScore(numeric, item.semester)
   }

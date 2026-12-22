@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from "react"
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { ChevronRight, ClipboardCheck, Sparkles } from "lucide-react"
 import { toast } from "sonner"
 import type {
@@ -151,7 +151,13 @@ export const EvaluationPage: SlotComponent<EvaluationPageProps> = (props) => {
   const [batchCurrentIdx, setBatchCurrentIdx] = useState(0)
   const [batchPhase, setBatchPhase] = useState<"fill" | "submit">("fill")
   const [batchDetailIdx, setBatchDetailIdx] = useState<number | null>(null)
-  const abortRef = useRef(false)
+  const activeBatchRunRef = useRef(0)
+
+  useEffect(() => {
+    return () => {
+      activeBatchRunRef.current += 1
+    }
+  }, [])
 
   const types = useMemo(() => typesQuery.data ?? [], [typesQuery.data])
   const tasks = useMemo(() => tasksQuery.data ?? [], [tasksQuery.data])
@@ -293,9 +299,10 @@ export const EvaluationPage: SlotComponent<EvaluationPageProps> = (props) => {
     initialResults: BatchTaskResult[],
     textAnswer: string
   ): Promise<void> => {
+    const runToken = ++activeBatchRunRef.current
     const results = [...initialResults]
     for (let i = 0; i < results.length; i++) {
-      if (abortRef.current) break
+      if (activeBatchRunRef.current !== runToken) return
       const current = results[i]
       if (!current) continue
       setBatchCurrentIdx(i)
@@ -308,6 +315,7 @@ export const EvaluationPage: SlotComponent<EvaluationPageProps> = (props) => {
           evalType: task.evalType || "",
           sequence: task.sequence,
         })
+        if (activeBatchRunRef.current !== runToken) return
         const initial = createInitialAnswers(loadedDetail)
         const { answers: filled, skipped } = autoFillMaxScore(loadedDetail, initial, textAnswer)
         if (skipped.length > 0) {
@@ -344,6 +352,7 @@ export const EvaluationPage: SlotComponent<EvaluationPageProps> = (props) => {
           teacherName: task.teacherName || "",
           sequence: Number(task.sequence),
         })
+        if (activeBatchRunRef.current !== runToken) return
         results[i] = {
           ...results[i]!,
           detail: loadedDetail,
@@ -353,6 +362,7 @@ export const EvaluationPage: SlotComponent<EvaluationPageProps> = (props) => {
         }
         setBatchTasks([...results])
       } catch (err: unknown) {
+        if (activeBatchRunRef.current !== runToken) return
         const message = err instanceof Error ? err.message : t("updating")
         results[i] = {
           ...results[i]!,
@@ -362,12 +372,11 @@ export const EvaluationPage: SlotComponent<EvaluationPageProps> = (props) => {
         setBatchTasks([...results])
       }
     }
+    if (activeBatchRunRef.current !== runToken) return
     setBatchCurrentIdx(results.length)
-    if (!abortRef.current) {
-      setBatchProgressOpen(false)
-      setBatchDetailIdx(null)
-      setBatchPreviewOpen(true)
-    }
+    setBatchProgressOpen(false)
+    setBatchDetailIdx(null)
+    setBatchPreviewOpen(true)
   }
 
   const goToBatchPreview = (): void => {
@@ -389,7 +398,6 @@ export const EvaluationPage: SlotComponent<EvaluationPageProps> = (props) => {
     setBatchTasks(initialResults)
     setBatchCurrentIdx(0)
     setBatchPhase("fill")
-    abortRef.current = false
     setBatchProgressOpen(true)
     void runBatchFill(initialResults, batchTextAnswer)
   }
@@ -403,11 +411,11 @@ export const EvaluationPage: SlotComponent<EvaluationPageProps> = (props) => {
     setBatchPreviewOpen(false)
     setBatchCurrentIdx(0)
     setBatchPhase("submit")
-    abortRef.current = false
     setBatchProgressOpen(true)
+    const runToken = ++activeBatchRunRef.current
     const results = [...batchTasks]
     for (let i = 0; i < results.length; i++) {
-      if (abortRef.current) break
+      if (activeBatchRunRef.current !== runToken) return
       const current = results[i]
       if (!current || current.status !== "filled") continue
       setBatchCurrentIdx(i)
@@ -426,9 +434,11 @@ export const EvaluationPage: SlotComponent<EvaluationPageProps> = (props) => {
           teacherName: task.teacherName || "",
           sequence: Number(task.sequence),
         })
+        if (activeBatchRunRef.current !== runToken) return
         results[i] = { ...results[i]!, status: "submitted" }
         setBatchTasks([...results])
       } catch (err: unknown) {
+        if (activeBatchRunRef.current !== runToken) return
         const message = err instanceof Error ? err.message : t("updating")
         results[i] = {
           ...results[i]!,
@@ -438,16 +448,19 @@ export const EvaluationPage: SlotComponent<EvaluationPageProps> = (props) => {
         setBatchTasks([...results])
       }
     }
+    if (activeBatchRunRef.current !== runToken) return
     setBatchCurrentIdx(results.length)
     setBatchProgressOpen(false)
     const success = results.filter((r) => r.status === "submitted").length
     const failed = results.filter((r) => r.status === "failed").length
     performHaptic(failed === 0 && success > 0 ? "confirm" : "reject")
-    toast.success(t("evaluation.batchSuccess", { success, failed }))
+    const message = t("evaluation.batchSuccess", { success, failed })
+    if (failed > 0) toast.warning(message)
+    else toast.success(message)
   }
 
   const abortBatch = (): void => {
-    abortRef.current = true
+    activeBatchRunRef.current += 1
     setBatchProgressOpen(false)
     toast.info(t("evaluation.cancel"))
   }

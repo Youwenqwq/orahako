@@ -9,6 +9,7 @@ import {
   type ProviderRuntimeSnapshot,
   type SchoolProvider,
   type SessionService,
+  type SessionSnapshot,
 } from "@orahako/academic-sdk"
 import {
   createObservableSource,
@@ -41,6 +42,13 @@ interface PendingInitialization {
   readonly promise: Promise<SchoolProvider>
 }
 
+interface ReloginAttempt {
+  readonly provider: SchoolProvider
+  readonly generation: number
+  readonly operation: number
+  readonly promise: Promise<boolean>
+}
+
 function unsupportedSchool(schoolId: string): ProviderError {
   return new ProviderError(
     ProviderErrorCode.FEATURE_NOT_SUPPORTED,
@@ -58,6 +66,7 @@ export class ProviderRuntime implements ProviderRuntimeService {
   private readonly session: SessionService
   private readonly defaultSchoolId: string | undefined
   private readonly detachRegistry: () => void
+  private readonly detachSession: () => void
   private readonly stateSource: ReturnType<typeof createObservableSource<ProviderRuntimeSnapshot>>
 
   private provider: SchoolProvider | null = null
@@ -65,13 +74,12 @@ export class ProviderRuntime implements ProviderRuntimeService {
   private generation = 0
   private authOperation = 0
   private pending: PendingInitialization | null = null
-  private inflightRelogin: {
-    readonly provider: SchoolProvider
-    readonly generation: number
-    readonly operation: number
-    readonly silent: boolean
-    readonly promise: Promise<boolean>
-  } | null = null
+  private readonly inflightRelogin: {
+    interactive: ReloginAttempt | null
+    silent: ReloginAttempt | null
+  } = { interactive: null, silent: null }
+  private lastSessionIdentity: SessionSnapshot
+  private ignoreSessionIdentity = false
   private disposed = false
   /**
    * Serializes asynchronous retirement of replaced provider instances. A new
@@ -96,13 +104,16 @@ export class ProviderRuntime implements ProviderRuntimeService {
       getSnapshot: this.stateSource.getSnapshot,
       subscribe: this.stateSource.subscribe,
     }
+    this.lastSessionIdentity = session.getSnapshot()
     this.detachRegistry = registry.subscribe((schoolId) => this.handleRegistrationChange(schoolId))
+    this.detachSession = session.subscribe(() => this.handleSessionIdentityChange())
   }
 
   dispose = (): Promise<void> => {
     if (!this.disposed) {
       this.disposed = true
       this.detachRegistry()
+      this.detachSession()
       this.pending = null
       this.retire(this.provider)
       this.provider = null
@@ -206,14 +217,15 @@ export class ProviderRuntime implements ProviderRuntimeService {
     const generation = this.generation
     const operation = this.authOperation
     const silent = Boolean(options?.silent)
+    const slot = silent ? "silent" : "interactive"
+    const inflight = this.inflightRelogin[slot]
     if (
-      this.inflightRelogin &&
-      this.inflightRelogin.provider === provider &&
-      this.inflightRelogin.generation === generation &&
-      this.inflightRelogin.operation === operation &&
-      (this.inflightRelogin.silent === silent || !this.inflightRelogin.silent)
+      inflight &&
+      inflight.provider === provider &&
+      inflight.generation === generation &&
+      inflight.operation === operation
     ) {
-      return this.inflightRelogin.promise
+      return inflight.promise
     }
 
     const isStillCurrent = (): boolean =>
@@ -276,11 +288,11 @@ export class ProviderRuntime implements ProviderRuntimeService {
       return true
     })()
 
-    const entry = { provider, generation, operation, silent, promise }
-    this.inflightRelogin = entry
+    const entry = { provider, generation, operation, promise }
+    this.inflightRelogin[slot] = entry
     const clearInflight = () => {
-      if (this.inflightRelogin === entry) {
-        this.inflightRelogin = null
+      if (this.inflightRelogin[slot] === entry) {
+        this.inflightRelogin[slot] = null
       }
     }
     void promise.then(clearInflight, clearInflight)
@@ -302,7 +314,13 @@ export class ProviderRuntime implements ProviderRuntimeService {
     }
     this.update({ status: "initializing", schoolId, provider, error: null })
     if (this.session.getSnapshot().activeSchoolId !== schoolId) {
-      this.session.activateSchool(schoolId)
+      this.ignoreSessionIdentity = true
+      try {
+        this.session.activateSchool(schoolId)
+      } finally {
+        this.lastSessionIdentity = this.session.getSnapshot()
+        this.ignoreSessionIdentity = false
+      }
     }
     return provider
   }
@@ -364,6 +382,39 @@ export class ProviderRuntime implements ProviderRuntimeService {
 
     this.pending = { generation, promise: guarded }
     return guarded
+  }
+
+  private handleSessionIdentityChange(): void {
+    const snapshot = this.session.getSnapshot()
+    const previous = this.lastSessionIdentity
+    if (
+      snapshot.activeSchoolId === previous.activeSchoolId &&
+      snapshot.username === previous.username &&
+      snapshot.credential === previous.credential
+    ) {
+      return
+    }
+    this.lastSessionIdentity = snapshot
+    if (this.ignoreSessionIdentity || this.disposed || !this.provider) return
+
+    const provider = this.provider
+    const reloginOwnsIdentityChange = [
+      this.inflightRelogin.interactive,
+      this.inflightRelogin.silent,
+    ].some(
+      (attempt) =>
+        attempt !== null &&
+        attempt.provider === provider &&
+        attempt.generation === this.generation &&
+        attempt.operation === this.authOperation
+    )
+    if (reloginOwnsIdentityChange) return
+
+    provider.resetDerivedSessions?.()
+    this.generation += 1
+    this.authOperation += 1
+    this.pending = null
+    this.update({ status: "initializing", schoolId: this.schoolId, provider, error: null })
   }
 
   private handleRegistrationChange(schoolId: string): void {

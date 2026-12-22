@@ -1,11 +1,12 @@
 import {
+  ProviderErrorCode,
   REMEMBERED_PASSWORD_ARTIFACT,
   REMEMBERED_USERNAME_ARTIFACT,
   type ProviderReloginOptions,
 } from "@orahako/academic-sdk"
-import type { CasAuthApi } from "./cas-auth"
+import { createCasAuth, type CasAuthApi } from "./cas-auth"
 import type { YSUContext } from "./context"
-import { CASCredential, isSupportedCasMfaMethod, type CASProtocol } from "./protocol/cas"
+import { createCAS, isSupportedCasMfaMethod } from "./protocol/cas"
 import type { YSUSessionLifecycle } from "./session"
 
 export interface ReloginApi {
@@ -44,17 +45,21 @@ function saveReloginCredential(
 
 export function createRelogin(
   ctx: YSUContext,
-  cas: CASProtocol,
   auth: CasAuthApi,
   lifecycle: YSUSessionLifecycle,
   lifecycleGeneration?: () => number
 ): ReloginApi {
   const { withAuthTransition } = ctx.transition
-  let inflightAutoLogin: Promise<boolean> | null = null
+  const inflightAutoLogin: {
+    interactive: Promise<boolean> | null
+    silent: Promise<boolean> | null
+  } = { interactive: null, silent: null }
 
   function reloginYSU(options?: ProviderReloginOptions): Promise<boolean> {
-    if (inflightAutoLogin) return inflightAutoLogin
     const silent = Boolean(options?.silent)
+    const slot = silent ? "silent" : "interactive"
+    const inflight = inflightAutoLogin[slot]
+    if (inflight) return inflight
 
     const attempt = (async () => {
       const generation = lifecycleGeneration?.()
@@ -64,85 +69,80 @@ export function createRelogin(
       const remembered = loadRememberedCredentials(ctx)
       if (!remembered) return false
 
-      return withAuthTransition(async () => {
-        try {
-          if (!isActive()) return false
-          lifecycle.resetDerivedSessions()
-          await auth.prepareLogin()
-          if (!isActive()) return false
-          if (await auth.checkCaptchaNeeded(remembered.username)) {
+      const probeCas = createCAS(ctx)
+      const probeAuth = createCasAuth(ctx, probeCas)
+      const commitCredential = async (credential: string): Promise<boolean> => {
+        if (!isActive()) return false
+        saveReloginCredential(ctx, auth, remembered, credential)
+        if (!isActive()) return false
+        await lifecycle.initializeSession()
+        return isActive()
+      }
+
+      try {
+        return await withAuthTransition(async () => {
+          try {
+            if (!isActive()) return false
+            await probeAuth.prepareLogin()
+            if (!isActive()) return false
+            if (await probeAuth.checkCaptchaNeeded(remembered.username)) return false
+            if (!isActive()) return false
+
+            const step1 = await probeAuth.loginStep1(
+              { username: remembered.username, password: remembered.password },
+              true
+            )
+            if (!isActive()) return false
+
+            if (step1.authenticated) {
+              const credential = step1.credential ?? (await probeCas.credential()).toJSON()
+              return await commitCredential(credential)
+            }
+
+            if (!step1.needsMfa || silent || !ctx.mfa) return false
+            const result = await ctx.mfa.show({
+              username: remembered.username,
+              ...(step1.mfaMethods ? { methods: step1.mfaMethods } : {}),
+            })
+            if (!isActive()) return false
+            if (result.type === "qr") {
+              if (!(await probeAuth.isAuthenticated())) return false
+              return await commitCredential((await probeCas.credential()).toJSON())
+            }
+            if (!isSupportedCasMfaMethod(result.method)) return false
+            const credential = await probeAuth.submitMFACode(
+              {
+                method: result.method,
+                methodCode: result.methodCode,
+                mobileHint: "",
+                username: remembered.username,
+                raw: {},
+              },
+              result.code
+            )
+            return await commitCredential(credential)
+          } catch (error) {
+            if (
+              typeof error === "object" &&
+              error !== null &&
+              "code" in error &&
+              error.code === ProviderErrorCode.AUTH_INVALID_CREDENTIAL
+            ) {
+              throw error
+            }
             return false
           }
-          if (!isActive()) return false
-
-          const step1 = await cas.loginStep1(remembered.username, remembered.password)
-          if (!isActive()) return false
-
-          if (step1.authenticated) {
-            const credential = await CASCredential.fromJar(cas.getJar(), ctx.urls.casCookieDomain)
-            if (!isActive()) return false
-            saveReloginCredential(ctx, auth, remembered, credential.toJSON())
-            if (!isActive()) return false
-            await lifecycle.initializeSession()
-            return true
-          }
-
-          if (step1.needsMfa) {
-            if (!isActive() || silent || !ctx.mfa) {
-              return false
-            }
-            try {
-              const result = await ctx.mfa.show({
-                username: remembered.username,
-                ...(step1.mfaMethods ? { methods: step1.mfaMethods } : {}),
-              })
-              if (!isActive()) return false
-              if (result.type === "qr") {
-                if (!(await auth.isAuthenticated())) return false
-                if (!isActive()) return false
-                const credential = await CASCredential.fromJar(
-                  cas.getJar(),
-                  ctx.urls.casCookieDomain
-                )
-                if (!isActive()) return false
-                if (credential.cookies.length > 0) {
-                  saveReloginCredential(ctx, auth, remembered, credential.toJSON())
-                }
-                if (!isActive()) return false
-                await lifecycle.initializeSession()
-                return true
-              }
-              if (!isSupportedCasMfaMethod(result.method)) return false
-              const credential = await cas.submitMFACode(
-                {
-                  method: result.method,
-                  methodCode: result.methodCode,
-                  mobileHint: "",
-                  username: remembered.username,
-                  raw: {},
-                },
-                result.code
-              )
-              if (!isActive()) return false
-              saveReloginCredential(ctx, auth, remembered, credential.toJSON())
-              if (!isActive()) return false
-              await lifecycle.initializeSession()
-              return true
-            } catch {
-              return false
-            }
-          }
-          return false
-        } catch {
-          return false
-        }
-      })
+        })
+      } finally {
+        probeCas.resetCAS()
+      }
     })()
 
-    inflightAutoLogin = attempt
-    void attempt.finally(() => {
-      if (inflightAutoLogin === attempt) inflightAutoLogin = null
-    })
+    inflightAutoLogin[slot] = attempt
+    const clearInflight = () => {
+      if (inflightAutoLogin[slot] === attempt) inflightAutoLogin[slot] = null
+    }
+    void attempt.then(clearInflight, clearInflight)
     return attempt
   }
 

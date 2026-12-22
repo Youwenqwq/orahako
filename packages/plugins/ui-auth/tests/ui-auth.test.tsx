@@ -578,6 +578,49 @@ describe("@orahako/plugin-ui-auth startup observer, login gate & slot contributi
     env2.runtime.dispose()
   })
 
+  it("redirects an already authenticated login page back to the landing page", async () => {
+    const dom = mountMiniDom()
+    activeUnmount = dom.unmount
+    const env = setupAuthRuntime({ initialHref: "/?route=login" })
+    const session = env.runtime.context.get("session")!
+    const router = env.runtime.context.get("router") as PluginRouterService
+
+    await vi.waitFor(() => expect(session.getSnapshot().hasHydrated).toBe(true))
+    session.setCredential({ schoolId: "demo", credential: "valid-ticket", username: "user" })
+    await renderLoginPage(dom, env.runtime)
+
+    await vi.waitFor(() => expect(router.current.getSnapshot().pageId).toBe("overview"))
+
+    activeUnmount = undefined
+    await dom.unmount()
+    env.runtime.dispose()
+  })
+
+  it("keeps the login-success animation on the login route before redirecting", async () => {
+    const dom = mountMiniDom()
+    activeUnmount = dom.unmount
+    const env = setupAuthRuntime({ initialHref: "/?route=login" })
+    const session = env.runtime.context.get("session")!
+    const router = env.runtime.context.get("router") as PluginRouterService
+
+    await renderLoginPage(dom, env.runtime)
+    await fillLoginCredentials(dom, "user", "good-pass")
+    await submitLogin(dom)
+
+    await vi.waitFor(() => {
+      expect(session.getSnapshot().isAuthenticated).toBe(true)
+      expect(dom.container.textContent).toContain("登录成功")
+    })
+    expect(router.current.getSnapshot().route).toBe("login")
+    await vi.waitFor(() => expect(router.current.getSnapshot().pageId).toBe("overview"), {
+      timeout: 2500,
+    })
+
+    activeUnmount = undefined
+    await dom.unmount()
+    env.runtime.dispose()
+  })
+
   it("writes quick-relogin artifacts after setCredential clears them", async () => {
     const env = setupAuthRuntime({ initialHref: "/?route=settings" })
     const session = env.runtime.context.get("session")!
@@ -1701,6 +1744,89 @@ describe("provider-declared login UI, captcha lifecycle, and rate limiting", () 
     expect(loginStep1.mock.calls[1]![0]).toMatchObject({ skipRateLimit: true })
   })
 
+  it("logs out and redirects only when quick relogin reports invalid credentials", async ({
+    onTestFinished,
+  }) => {
+    const env = setupAuthRuntime({
+      initialHref: "/?route=settings",
+      relogin: async () => {
+        throw new ProviderError(ProviderErrorCode.AUTH_INVALID_CREDENTIAL, "invalid credentials")
+      },
+    })
+    onTestFinished(() => env.runtime.dispose())
+    const slots = env.runtime.context.get("slots") as PluginSlotRegistry
+    const session = env.runtime.context.get("session")!
+    const router = env.runtime.context.get("router") as PluginRouterService
+    slots.declare({ name: "settings.account", kind: "list" })
+    await vi.waitFor(() => expect(session.getSnapshot().hasHydrated).toBe(true))
+    session.setCredential({ schoolId: "demo", credential: "stale-ticket", username: "user" })
+    await vi.waitFor(() =>
+      expect(env.runtime.context.get("provider")!.getSnapshot().status).toBe("ready")
+    )
+    session.setSessionExpired(true)
+    const account = slots.select("settings.account")[0]!.inject!() as AccountActionsInject
+
+    await account.relogin()
+
+    expect(env.logoutSpy).toHaveBeenCalledOnce()
+    expect(router.current.getSnapshot().route).toBe("login")
+  })
+
+  it("preserves the session for MFA cancellation without showing an error toast", async ({
+    onTestFinished,
+  }) => {
+    const env = setupAuthRuntime({ initialHref: "/?route=settings", reloginResult: false })
+    onTestFinished(() => env.runtime.dispose())
+    const slots = env.runtime.context.get("slots") as PluginSlotRegistry
+    const session = env.runtime.context.get("session")!
+    const router = env.runtime.context.get("router") as PluginRouterService
+    slots.declare({ name: "settings.account", kind: "list" })
+    await vi.waitFor(() => expect(session.getSnapshot().hasHydrated).toBe(true))
+    session.setCredential({ schoolId: "demo", credential: "valid-ticket", username: "user" })
+    await vi.waitFor(() =>
+      expect(env.runtime.context.get("provider")!.getSnapshot().status).toBe("ready")
+    )
+    session.setSessionExpired(true)
+    toastMocks.error.mockClear()
+    const account = slots.select("settings.account")[0]!.inject!() as AccountActionsInject
+
+    await account.relogin()
+
+    expect(env.logoutSpy).not.toHaveBeenCalled()
+    expect(router.current.getSnapshot().route).toBe("settings")
+    expect(session.getSnapshot().credential).toBe("valid-ticket")
+    expect(session.getSnapshot().sessionExpired).toBe(true)
+    expect(toastMocks.error).not.toHaveBeenCalled()
+  })
+
+  it("preserves the expired session when quick relogin times out", async ({ onTestFinished }) => {
+    const env = setupAuthRuntime({
+      initialHref: "/?route=settings",
+      relogin: async () => {
+        throw new Error("network timeout")
+      },
+    })
+    onTestFinished(() => env.runtime.dispose())
+    const slots = env.runtime.context.get("slots") as PluginSlotRegistry
+    const session = env.runtime.context.get("session")!
+    const router = env.runtime.context.get("router") as PluginRouterService
+    slots.declare({ name: "settings.account", kind: "list" })
+    await vi.waitFor(() => expect(session.getSnapshot().hasHydrated).toBe(true))
+    session.setCredential({ schoolId: "demo", credential: "valid-ticket", username: "user" })
+    await vi.waitFor(() =>
+      expect(env.runtime.context.get("provider")!.getSnapshot().status).toBe("ready")
+    )
+    session.setSessionExpired(true)
+    const account = slots.select("settings.account")[0]!.inject!() as AccountActionsInject
+
+    await account.relogin()
+
+    expect(env.logoutSpy).not.toHaveBeenCalled()
+    expect(router.current.getSnapshot().route).toBe("settings")
+    expect(session.getSnapshot().credential).toBe("valid-ticket")
+    expect(session.getSnapshot().sessionExpired).toBe(true)
+  })
+
   it("keeps the session intact when provider quick relogin is rate limited", async ({
     onTestFinished,
   }) => {
@@ -1732,6 +1858,7 @@ describe("provider-declared login UI, captcha lifecycle, and rate limiting", () 
     expect(toastMocks.error).toHaveBeenCalledWith("登录过于频繁，请 45 秒后再试")
     expect(env.logoutSpy).not.toHaveBeenCalled()
     expect(session.getSnapshot().credential).toBe("valid-ticket")
+    expect(session.getSnapshot().sessionExpired).toBe(true)
   })
 
   it("does not locally block repeated logins for providers without rate limiting", async ({

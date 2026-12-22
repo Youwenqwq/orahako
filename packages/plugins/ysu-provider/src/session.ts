@@ -92,9 +92,23 @@ export function createSessionLifecycle(
 
   let lastJwxtSessionJson: string | undefined
   let lastMobileSessionJson: string | undefined
+  let derivedGeneration = 0
 
   async function persistJWXTSession(): Promise<void> {
-    const session = await JWXTSession.fromJar(jwxt.getJar(), ctx.urls.jwxtCookieDomain)
+    const generation = derivedGeneration
+    const jar = jwxt.getJar()
+    const identity = ctx.session.getSnapshot()
+    const session = await JWXTSession.fromJar(jar, ctx.urls.jwxtCookieDomain)
+    const current = ctx.session.getSnapshot()
+    if (
+      generation !== derivedGeneration ||
+      jar !== jwxt.getJar() ||
+      identity.activeSchoolId !== current.activeSchoolId ||
+      identity.username !== current.username ||
+      identity.credential !== current.credential
+    ) {
+      return
+    }
     if (!session.isEmpty()) {
       const serialized = session.toJSON()
       if (serialized === lastJwxtSessionJson) return
@@ -104,7 +118,20 @@ export function createSessionLifecycle(
   }
 
   async function persistMobileSession(): Promise<void> {
-    const session = await MobileSession.fromJar(mobile.getJar(), ctx.urls.jwxtCookieDomain)
+    const generation = derivedGeneration
+    const jar = mobile.getJar()
+    const identity = ctx.session.getSnapshot()
+    const session = await MobileSession.fromJar(jar, ctx.urls.jwxtCookieDomain)
+    const current = ctx.session.getSnapshot()
+    if (
+      generation !== derivedGeneration ||
+      jar !== mobile.getJar() ||
+      identity.activeSchoolId !== current.activeSchoolId ||
+      identity.username !== current.username ||
+      identity.credential !== current.credential
+    ) {
+      return
+    }
     if (!session.isEmpty()) {
       const serialized = session.toJSON()
       if (serialized === lastMobileSessionJson) return
@@ -120,6 +147,7 @@ export function createSessionLifecycle(
   }
 
   function resetDerivedSessions(): void {
+    derivedGeneration += 1
     lastJwxtSessionJson = undefined
     lastMobileSessionJson = undefined
     cas.resetCAS()

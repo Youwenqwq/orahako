@@ -1,5 +1,6 @@
 import { act, type ReactNode } from "react"
 import { createRoot } from "react-dom/client"
+import { toast } from "sonner"
 import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
@@ -56,6 +57,15 @@ import {
   PENDING_EVALUATIONS_WIDGET_ID,
   PendingEvaluationsWidget,
 } from "../src/widgets"
+
+vi.mock("sonner", () => ({
+  toast: {
+    error: vi.fn(),
+    success: vi.fn(),
+    warning: vi.fn(),
+    info: vi.fn(),
+  },
+}))
 
 vi.mock("@orahako/ui-primitives", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>()
@@ -515,16 +525,42 @@ describe("@orahako/plugin-evaluation", () => {
     }
 
     const pendingCalls: string[] = []
+    let detailGate: Promise<void> | null = null
+    let failNextSubmit = false
     const calculateSpy = vi.fn(async (input: EvaluationScoreInput) => ({
       calculateQuestionnaireAnswerScore: 98,
       teacherName: input.teacherName ?? "",
     }))
     const submitSpy = vi.fn(async (input: EvaluationSubmitInput) => {
+      if (failNextSubmit) {
+        failNextSubmit = false
+        throw new Error("submit failed")
+      }
       tasksByType = {
         ...tasksByType,
         [input.evalType]: (tasksByType[input.evalType] ?? []).filter(
           (item) => item.groupNo !== input.groupNo
         ),
+      }
+    })
+    const detailSpy = vi.fn(async (): Promise<EvaluationDetail> => {
+      const gate = detailGate
+      detailGate = null
+      if (gate) await gate
+      return {
+        wjid: "wj-1",
+        name: "2026秋季评教表",
+        teachers: [{ PJGXID: "REL-101" }],
+        questions: [
+          {
+            tmid: "q-single",
+            questionType: "01",
+            maxScore: 100,
+            order: 1,
+            text: "总体评价",
+            options: [{ wid: "opt-a", text: "非常满意", score: 100, scoreRatio: 1 }],
+          },
+        ],
       }
     })
 
@@ -546,21 +582,7 @@ describe("@orahako/plugin-evaluation", () => {
             ...(tasksByType["01"] ?? []),
             ...(tasksByType["02"] ?? []),
           ],
-          getEvaluationDetail: async (): Promise<EvaluationDetail> => ({
-            wjid: "wj-1",
-            name: "2026秋季评教表",
-            teachers: [{ PJGXID: "REL-101" }],
-            questions: [
-              {
-                tmid: "q-single",
-                questionType: "01",
-                maxScore: 100,
-                order: 1,
-                text: "总体评价",
-                options: [{ wid: "opt-a", text: "非常满意", score: 100, scoreRatio: 1 }],
-              },
-            ],
-          }),
+          getEvaluationDetail: detailSpy,
           calculateEvaluationScore: calculateSpy,
           submitEvaluation: submitSpy,
         },
@@ -779,6 +801,54 @@ describe("@orahako/plugin-evaluation", () => {
       if (label === "全选") expect(dialog.textContent).toContain("已选择 1 个")
     }
     expect(findNode(dom.body, (node) => node.getAttribute("role") === "dialog")).toBeNull()
+
+    const clickDialogButton = async (label: string) => {
+      const button = findNode(
+        dom.body,
+        (node) => node.tagName === "BUTTON" && node.textContent === label
+      )
+      expect(button).not.toBeNull()
+      await act(async () => {
+        const onClick = getReactProps(button!)?.onClick
+        expect(typeof onClick).toBe("function")
+        if (typeof onClick === "function") onClick()
+      })
+    }
+    const startBatch = async () => {
+      await act(async () => {
+        const onClick = getReactProps(batchButton)?.onClick
+        if (typeof onClick === "function") onClick()
+      })
+      await clickDialogButton("全选")
+      await clickDialogButton("下一步")
+    }
+
+    // A stale run must not resume after abort when a newer batch has already started.
+    const firstDetail = Promise.withResolvers<void>()
+    detailGate = firstDetail.promise
+    await startBatch()
+    await vi.waitFor(() => expect(detailSpy).toHaveBeenCalledTimes(1))
+    await clickDialogButton("中断")
+    await startBatch()
+    await vi.waitFor(() => {
+      expect(dom.body.textContent).toContain("预览评教结果")
+      expect(calculateSpy).toHaveBeenCalledTimes(1)
+    })
+    await act(async () => {
+      firstDetail.resolve()
+      await firstDetail.promise
+    })
+    expect(calculateSpy).toHaveBeenCalledTimes(1)
+
+    // Partial batch failure is a warning, not a success toast.
+    failNextSubmit = true
+    vi.mocked(toast.warning).mockClear()
+    await clickDialogButton("确认并提交")
+    await vi.waitFor(() => {
+      expect(toast.warning).toHaveBeenCalledWith("批量评教完成：成功 0 个，失败 1 个")
+    })
+    calculateSpy.mockClear()
+    submitSpy.mockClear()
 
     // Switch evaluation type to "02" via type button
     const type2Button = findNode(

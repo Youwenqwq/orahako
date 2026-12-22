@@ -74,11 +74,13 @@ import { ScheduleAdjustmentDialog, ScheduleAdjustmentsDialog } from "../src/edit
 import { WidgetDiscovery } from "../src/widget-discovery"
 import {
   computeEffectiveScheduleSnapshot,
+  computeScheduleIdentityScope,
   computeSchedulePatchScope,
   createSchedulePatchMutators,
   createValidatedSchedulePatch,
   schedulePatchesStore,
   scheduleSettingsStore,
+  type CustomScheduleItem,
   type ScheduleSettingsStoreInstance,
   type ScheduleViewStoreInstance,
 } from "../src/stores"
@@ -618,6 +620,91 @@ describe("@orahako/plugin-schedule export discipline & manifest", () => {
       "overview",
       "packageRuntime",
     ])
+  })
+})
+
+describe("custom schedule identity isolation", () => {
+  it("shows only entries owned by the current account or demo scope and hides legacy entries", () => {
+    const identity = (schoolId: string, username: string) => ({
+      providerSnapshot: {
+        status: "ready" as const,
+        schoolId,
+        provider: defineSchoolProvider({
+          id: schoolId,
+          name: schoolId,
+          timeZone: "Asia/Shanghai",
+          slices: {},
+          async initialize() {},
+          async reset() {},
+          async logout() {},
+          async dispose() {},
+          async relogin() {
+            return true
+          },
+        }),
+        error: null,
+        generation: 1,
+      },
+      sessionSnapshot: {
+        activeSchoolId: schoolId,
+        credential: "ticket",
+        username,
+        isAuthenticated: true,
+        sessionExpired: false,
+        hasHydrated: true,
+        artifacts: {},
+      },
+    })
+    const accountA = identity("ysu", "20240001")
+    const accountB = identity("ysu", "20240002")
+    const demo = identity("demo", "20260101")
+    const customItem = (id: string, owner: typeof accountA): CustomScheduleItem => ({
+      id,
+      identityScope: computeScheduleIdentityScope(owner.providerSnapshot, owner.sessionSnapshot),
+      kind: "course",
+      title: id,
+      timeMode: "section",
+      startSection: 1,
+      endSection: 2,
+      recurrence: "weekly",
+      weekDay: 1,
+      semesterScope: null,
+      createdAt: "2026-09-01T00:00:00.000Z",
+      updatedAt: "2026-09-01T00:00:00.000Z",
+    })
+    const itemA = customItem("account-a", accountA)
+    const itemB = customItem("account-b", accountB)
+    const demoItem = customItem("demo-entry", demo)
+    const legacyItem = {
+      ...customItem("legacy", accountA),
+      identityScope: undefined,
+    } as unknown as CustomScheduleItem
+    const customizationsState = {
+      overridesByScope: {},
+      customItems: [itemA, itemB, demoItem, legacyItem],
+    }
+    const effectiveFor = (owner: typeof accountA) =>
+      computeEffectiveScheduleSnapshot({
+        rawCourses: sampleCourses,
+        calendar: sampleCalendar,
+        currentWeek: sampleWeek,
+        providerSnapshot: owner.providerSnapshot,
+        sessionSnapshot: owner.sessionSnapshot,
+        patchesState: { byScope: {} },
+        patchesHydrated: true,
+        customizationsState,
+        customizationsHydrated: true,
+      })
+
+    expect(effectiveFor(accountA).customItems.map((item) => item.id)).toEqual(["account-a"])
+    expect(effectiveFor(accountB).customItems.map((item) => item.id)).toEqual(["account-b"])
+    expect(effectiveFor(demo).customItems.map((item) => item.id)).toEqual(["demo-entry"])
+    expect(computeScheduleIdentityScope(demo.providerSnapshot, demo.sessionSnapshot)).toBe(
+      computeScheduleIdentityScope(
+        demo.providerSnapshot,
+        identity("demo", "another-demo-user").sessionSnapshot
+      )
+    )
   })
 })
 

@@ -138,6 +138,7 @@ import "./slots"
 import {
   computeEffectiveScheduleSnapshot,
   customItemToCourse,
+  isCustomItemActiveInIdentity,
   isCustomItemActiveInScope,
   type CustomScheduleItem,
   type ScheduleCustomizationsState,
@@ -503,6 +504,7 @@ export const SchedulePage: SlotComponent<SchedulePageProps> = (props) => {
   const periods = providerPeriods.length > 0 ? providerPeriods : DEFAULT_STANDALONE_PERIODS
 
   const activeScope = effective.scope ?? (isStandalone ? STANDALONE_SCOPE : null)
+  const identityScope = effective.identityScope
 
   const standaloneCustomCourses = useMemo(
     () =>
@@ -510,6 +512,7 @@ export const SchedulePage: SlotComponent<SchedulePageProps> = (props) => {
         ? customizationsState.customItems
             .filter(
               (item) =>
+                isCustomItemActiveInIdentity(item, identityScope) &&
                 isCustomItemActiveInScope(item, null) &&
                 item.timeMode === "section" &&
                 item.recurrence !== "once"
@@ -517,7 +520,7 @@ export const SchedulePage: SlotComponent<SchedulePageProps> = (props) => {
             .map((item) => customItemToCourse(item, STANDALONE_TOTAL_WEEKS))
             .filter((course): course is Course => course !== null)
         : [],
-    [customizationsState.customItems, isStandalone]
+    [customizationsState.customItems, identityScope, isStandalone]
   )
 
   const canEdit = hasAcademicTimetable && effective.ready && providerPeriods.length > 0
@@ -673,22 +676,21 @@ export const SchedulePage: SlotComponent<SchedulePageProps> = (props) => {
   }
 
   const handleSaveCustomItem = (item: CustomScheduleItem): void => {
-    props.upsertCustomItem(item)
+    props.upsertCustomItem({ ...item, identityScope })
     toast.success(t("scheduleCustom.savedToast"))
   }
 
   const handleDeleteCustomItem = (id: string, title: string): void => {
-    const existing = customizationsState.customItems.find((item) => item.id === id)
+    const existing = customizationsState.customItems.find(
+      (item) => item.id === id && isCustomItemActiveInIdentity(item, identityScope)
+    )
+    if (!existing) return
     props.removeCustomItem(id)
     toast.success(t("scheduleCustom.deletedToast", { name: title }), {
-      ...(existing
-        ? {
-            action: {
-              label: t("scheduleEditor.undo"),
-              onClick: () => props.upsertCustomItem(existing),
-            },
-          }
-        : {}),
+      action: {
+        label: t("scheduleEditor.undo"),
+        onClick: () => props.upsertCustomItem(existing),
+      },
     })
   }
 
@@ -755,7 +757,9 @@ export const SchedulePage: SlotComponent<SchedulePageProps> = (props) => {
   }
 
   const handleEditCustomById = (customItemId: string): void => {
-    const found = customizationsState.customItems.find((item) => item.id === customItemId)
+    const found = customizationsState.customItems.find(
+      (item) => item.id === customItemId && isCustomItemActiveInIdentity(item, identityScope)
+    )
     if (found) {
       setItemFormTarget({ mode: "edit-custom", item: found })
     }
@@ -1127,7 +1131,9 @@ export const SchedulePage: SlotComponent<SchedulePageProps> = (props) => {
   const detailCustomItem =
     detailEntry && typeof detailEntry.metadata?.customItemId === "string"
       ? (customizationsState.customItems.find(
-          (item) => item.id === detailEntry.metadata?.customItemId
+          (item) =>
+            item.id === detailEntry.metadata?.customItemId &&
+            isCustomItemActiveInIdentity(item, identityScope)
         ) ?? null)
       : null
 
@@ -1535,8 +1541,10 @@ export const SchedulePage: SlotComponent<SchedulePageProps> = (props) => {
         overrides={effective.overrides}
         customItems={
           isStandalone
-            ? customizationsState.customItems.filter((item) =>
-                isCustomItemActiveInScope(item, null)
+            ? customizationsState.customItems.filter(
+                (item) =>
+                  isCustomItemActiveInIdentity(item, identityScope) &&
+                  isCustomItemActiveInScope(item, null)
               )
             : effective.customItems
         }
@@ -1572,6 +1580,7 @@ export const SchedulePage: SlotComponent<SchedulePageProps> = (props) => {
         totalWeeks={effective.totalWeeks || 20}
         hasAcademicScope={Boolean(effective.scope)}
         semesterScope={effective.scope}
+        identityScope={identityScope}
         t={t}
         onClose={() => setItemFormTarget(null)}
         onSaveCustom={handleSaveCustomItem}

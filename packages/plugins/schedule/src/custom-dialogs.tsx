@@ -87,6 +87,7 @@ export function ScheduleItemFormDialog({
   totalWeeks,
   hasAcademicScope,
   semesterScope,
+  identityScope,
   t,
   onClose,
   onSaveCustom,
@@ -102,6 +103,7 @@ export function ScheduleItemFormDialog({
   readonly totalWeeks: number
   readonly hasAcademicScope: boolean
   readonly semesterScope: string | null
+  readonly identityScope: string
   readonly t: Translator<ScheduleDictionary>
   readonly onClose: () => void
   readonly onSaveCustom: (item: CustomScheduleItem) => void
@@ -136,6 +138,7 @@ export function ScheduleItemFormDialog({
             totalWeeks={Math.max(1, totalWeeks || 20)}
             hasAcademicScope={hasAcademicScope}
             semesterScope={semesterScope}
+            identityScope={identityScope}
             t={t}
             onClose={onClose}
             onSaveCustom={onSaveCustom}
@@ -158,6 +161,7 @@ function ScheduleItemFormContent({
   totalWeeks,
   hasAcademicScope,
   semesterScope,
+  identityScope,
   t,
   onClose,
   onSaveCustom,
@@ -173,6 +177,7 @@ function ScheduleItemFormContent({
   readonly totalWeeks: number
   readonly hasAcademicScope: boolean
   readonly semesterScope: string | null
+  readonly identityScope: string
   readonly t: Translator<ScheduleDictionary>
   readonly onClose: () => void
   readonly onSaveCustom: (item: CustomScheduleItem) => void
@@ -379,6 +384,7 @@ function ScheduleItemFormContent({
       const clampedEnd = Math.max(clampedStart, Math.min(maxSection, Math.round(endSection)))
       const item: CustomScheduleItem = {
         id: isEditCustom ? target.item.id : crypto.randomUUID(),
+        identityScope,
         kind: "course",
         title: trimmedTitle,
         ...(location.trim() ? { location: location.trim() } : {}),
@@ -416,6 +422,7 @@ function ScheduleItemFormContent({
 
     const item: CustomScheduleItem = {
       id: isEditCustom ? target.item.id : crypto.randomUUID(),
+      identityScope,
       kind: "event",
       title: trimmedTitle,
       ...(location.trim() ? { location: location.trim() } : {}),

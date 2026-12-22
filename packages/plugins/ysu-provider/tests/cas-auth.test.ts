@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import { ProviderErrorCode } from "@orahako/academic-sdk"
 import { createCasAuth } from "../src/cas-auth"
 import { createCAS, NotAuthenticatedError, parseReauthPageMethods } from "../src/protocol/cas"
-import { createTestContext, textResponse } from "./test-helper"
+import { createTestContext, textResponse, type JarFetch } from "./test-helper"
 
 describe("CAS auth wrapper", () => {
   it("converts a CAS login bounce into a user-facing session error", () => {
@@ -21,6 +21,24 @@ describe("CAS auth wrapper", () => {
     const { ctx } = createTestContext()
     const { mapCASSessionError } = createCasAuth(ctx, createCAS(ctx))
     expect(mapCASSessionError(new Error("network failure"))).toBeUndefined()
+  })
+
+  it("returns captcha image data fetched through the CAS cookie jar", async () => {
+    const fetchWithJar = vi.fn<JarFetch>(async (_jar, req) => ({
+      ...textResponse(req.url, "", 200, { "content-type": "image/png; charset=binary" }),
+      arrayBuffer: async () => Uint8Array.from([0, 1, 2, 255]).buffer,
+    }))
+    const { ctx } = createTestContext({ fetchWithJar })
+    const cas = createCAS(ctx)
+    const auth = createCasAuth(ctx, cas)
+
+    await expect(auth.refreshCaptcha()).resolves.toBe("data:image/png;base64,AAEC/w==")
+    await expect(auth.getCaptchaUrl()).resolves.toBe("data:image/png;base64,AAEC/w==")
+    expect(fetchWithJar).toHaveBeenCalledTimes(2)
+    expect(fetchWithJar.mock.calls[0]?.[0]).toBe(cas.getJar())
+    expect(fetchWithJar.mock.calls[0]?.[1].url).toBe(
+      "https://cer.ysu.edu.cn/authserver/getCaptcha.htl"
+    )
   })
 
   it("enforces loginStep1 rate limiting unless skipRateLimit is true", async () => {

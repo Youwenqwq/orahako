@@ -32,7 +32,8 @@ export type { LoginStep1Result, MFAChallenge, QrMfaContext }
 
 export interface CasAuthApi {
   mapCASSessionError(error: unknown): ProviderError | undefined
-  getCaptchaUrl(): string
+  getCaptchaUrl(): Promise<string>
+  refreshCaptcha(): Promise<string>
   prepareLogin(): Promise<void>
   resetLoginSession(): Promise<void>
   checkCaptchaNeeded(username: string): Promise<boolean>
@@ -95,8 +96,12 @@ export function createCasAuth(ctx: YSUContext, cas: CASProtocol): CasAuthApi {
     return wrapError(e)
   }
 
-  function getCaptchaUrl(): string {
-    return ctx.urls.cas.captcha
+  async function refreshCaptcha(): Promise<string> {
+    try {
+      return await cas.getCaptchaDataUrl()
+    } catch (e) {
+      throw mapCASError(e)
+    }
   }
 
   async function prepareLogin(): Promise<void> {
@@ -236,7 +241,8 @@ export function createCasAuth(ctx: YSUContext, cas: CASProtocol): CasAuthApi {
 
   return {
     mapCASSessionError,
-    getCaptchaUrl,
+    getCaptchaUrl: refreshCaptcha,
+    refreshCaptcha,
     prepareLogin,
     resetLoginSession,
     checkCaptchaNeeded,

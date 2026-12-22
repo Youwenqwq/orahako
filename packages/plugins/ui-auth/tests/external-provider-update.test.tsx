@@ -58,7 +58,7 @@ function createTestHarness(options?: {
   })
 
   const initialize = vi.fn(async () => null)
-  const applyPluginBundle = vi.fn(async () => ({
+  const installFromUrl = vi.fn(async () => ({
     id: "neu.provider",
     name: "NEU Provider",
     version: "1.1.0",
@@ -66,6 +66,7 @@ function createTestHarness(options?: {
     kind: "provider" as const,
     entry: "index.js",
   }))
+  const applyPluginBundle = vi.fn()
 
   const installed = options?.installed ?? [
     {
@@ -84,7 +85,7 @@ function createTestHarness(options?: {
   ]
 
   const packageRuntime: PluginPackageRuntime = {
-    installFromUrl: vi.fn(),
+    installFromUrl,
     applyPluginBundle,
     assetUrl: () => undefined,
     nativeCapabilities: () => [],
@@ -120,6 +121,7 @@ function createTestHarness(options?: {
     provider,
     providers,
     initialize,
+    installFromUrl,
     applyPluginBundle,
   }
 }
@@ -162,7 +164,7 @@ describe("createExternalProviderUpdateController", () => {
     ctrl.dispose()
   })
 
-  it("checks for market update, applies bundle, and re-initializes provider", async () => {
+  it("checks for market update, installs the release directly, and re-initializes provider", async () => {
     const h = createTestHarness({ schoolId: "neu", marketEnabled: true })
     const marketIndex: MarketplaceIndex = {
       schemaVersion: 1,
@@ -216,16 +218,79 @@ describe("createExternalProviderUpdateController", () => {
 
     const applyOutcome = await ctrl.applyUpdate()
     expect(applyOutcome).toEqual({ kind: "updated", version: "1.1.0" })
-    expect(h.applyPluginBundle).toHaveBeenCalledWith(
-      ["neu.provider"],
-      marketIndex,
-      "https://example.com/api/plugins"
+    expect(h.installFromUrl).toHaveBeenCalledWith(
+      "https://example.com/neu-1.1.0.zip",
+      "a".repeat(64),
+      { id: "neu.provider", version: "1.1.0", label: "NEU Provider" }
     )
+    expect(h.applyPluginBundle).not.toHaveBeenCalled()
     expect(h.initialize).toHaveBeenCalledTimes(1)
     expect(ctrl.state.getSnapshot()).toMatchObject({
       installedVersion: "1.1.0",
       latestVersion: null,
       status: "up-to-date",
+    })
+    ctrl.dispose()
+  })
+
+  it("reports an error when the landed provider version does not match the update", async () => {
+    const h = createTestHarness({ schoolId: "neu", marketEnabled: true })
+    const marketIndex: MarketplaceIndex = {
+      schemaVersion: 1,
+      updatedAt: "2026-12-16T00:00:00Z",
+      plugins: [
+        {
+          id: "neu.provider",
+          name: "NEU Provider",
+          summary: "External provider",
+          categories: ["provider"],
+          author: "tester",
+          trust: "verified",
+          versions: [
+            {
+              version: "1.1.0",
+              apiVersion: 1,
+              zipUrl: "https://example.com/neu-1.1.0.zip",
+              sha256: "a".repeat(64),
+              size: 100,
+              publishedAt: "2026-12-16T00:00:00Z",
+              minAppVersion: "0.15.0",
+              platforms: ["web", "android", "harmony"],
+            },
+          ],
+        },
+      ],
+    }
+    mockLoadPluginMarket.mockResolvedValue({ index: marketIndex, cached: false })
+    h.installFromUrl.mockResolvedValueOnce({
+      id: "neu.provider",
+      name: "NEU Provider",
+      version: "1.0.0",
+      apiVersion: PLUGIN_API_VERSION,
+      kind: "provider",
+      entry: "index.js",
+    })
+    const ctrl = createExternalProviderUpdateController({
+      packageRuntime: h.packageRuntime,
+      session: h.session,
+      provider: h.provider,
+      providers: h.providers,
+    })
+    await flushMicrotasks()
+    expect(await ctrl.checkForUpdate()).toEqual({ kind: "available", version: "1.1.0" })
+
+    const outcome = await ctrl.applyUpdate()
+
+    expect(outcome.kind).toBe("error")
+    if (outcome.kind !== "error") throw new Error("Expected a version mismatch")
+    expect(outcome.error).toEqual(
+      new Error("Provider update version mismatch: expected 1.1.0, landed 1.0.0")
+    )
+    expect(h.initialize).not.toHaveBeenCalled()
+    expect(ctrl.state.getSnapshot()).toMatchObject({
+      installedVersion: "1.0.0",
+      latestVersion: "1.1.0",
+      status: "error",
     })
     ctrl.dispose()
   })

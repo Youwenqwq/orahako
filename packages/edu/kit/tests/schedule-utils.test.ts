@@ -104,6 +104,16 @@ describe("isCourseActiveInWeek & parseWeeks", () => {
     expect(parseWeeks("第1-3, 5，7-8周")).toEqual([1, 2, 3, 5, 7, 8])
   })
 
+  it("filters odd and even weeks for every supported parity marker", () => {
+    for (const marker of ["(单)", "（单周）", "(单周)", "单周"]) {
+      expect(parseWeeks(`第1-6周${marker}`)).toEqual([1, 3, 5])
+    }
+    for (const marker of ["(双)", "（双周）", "(双周)", "双周"]) {
+      expect(parseWeeks(`第1-6周${marker}`)).toEqual([2, 4, 6])
+    }
+    expect(parseWeeks("第1-4, 6周(单)")).toEqual([1, 3])
+  })
+
   it("filters school courses by the parsed weeks string when weekList is absent", () => {
     const course: Course = {
       name: "高等数学",

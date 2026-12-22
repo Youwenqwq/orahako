@@ -58,6 +58,11 @@ const CUSTOM_GRADE_SCALE: ProviderGradeScale = {
     if (level === "Merit") return "B+"
     if (level === "Pass") return "C"
     if (level === "Fail") return "F"
+    if (level === "优秀") return "A"
+    if (level === "良好") return "B"
+    if (level === "中等") return "C"
+    if (level === "及格") return "D"
+    if (level === "不及格") return "F"
     return undefined
   },
 }
@@ -101,6 +106,17 @@ describe("GPA grade bands & custom provider scales", () => {
       resolveGradeLetter({ gradeLevel: "Distinction", isPass: true }, CUSTOM_GRADE_SCALE)
     ).toBe("A+")
     expect(resolveGradeLetter({ gradeLevel: "Merit", isPass: true }, CUSTOM_GRADE_SCALE)).toBe("B+")
+    expect(
+      resolveGradeLetter(
+        { score: "  ", gradeLevel: "Distinction", isPass: false },
+        CUSTOM_GRADE_SCALE
+      )
+    ).toBe("A+")
+    expect(resolveGradeLetter({ score: "优秀", isPass: true }, CUSTOM_GRADE_SCALE)).toBe("A")
+    expect(resolveGradeLetter({ score: "良好", isPass: true }, CUSTOM_GRADE_SCALE)).toBe("B")
+    expect(resolveGradeLetter({ score: "中等", isPass: true }, CUSTOM_GRADE_SCALE)).toBe("C")
+    expect(resolveGradeLetter({ score: "及格", isPass: true }, CUSTOM_GRADE_SCALE)).toBe("D")
+    expect(resolveGradeLetter({ score: "不及格", isPass: false }, CUSTOM_GRADE_SCALE)).toBe("F")
     expect(resolveGradeLetter({ score: "92", isPass: true }, undefined)).toBe("C")
     expect(resolveGradeLetter({ score: "45", isPass: false }, undefined)).toBe("F")
   })

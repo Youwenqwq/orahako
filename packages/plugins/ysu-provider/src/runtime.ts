@@ -62,6 +62,6 @@ export function createYSUProviderRuntime(
     diagnostics: createYsuDiagnostics(cas, jwxt, mobile),
     nativePolling: createYsuNativePolling(ctx),
     mobileAdapter: new YSUMobileAdapter(mobile, auth.mapCASSessionError),
-    relogin: createRelogin(ctx, cas, auth, lifecycle, options.lifecycleGeneration),
+    relogin: createRelogin(ctx, auth, lifecycle, options.lifecycleGeneration),
   }
 }

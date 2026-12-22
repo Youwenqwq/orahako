@@ -70,11 +70,14 @@ const ALL_COURSE_TYPE = "__all_type__"
 
 function numericValue(value: number | undefined, fallback?: string): number | undefined {
   if (typeof value === "number" && Number.isFinite(value)) return value
-  const parsed = Number(fallback)
+  const text = fallback?.trim()
+  if (!text) return undefined
+  const parsed = Number(text)
   return Number.isFinite(parsed) ? parsed : undefined
 }
 
 function scorePercentOf(grade: Grade): number | undefined {
+  if (!isGradeScored(grade)) return undefined
   const score = numericValue(grade.numericScore, grade.score)
   if (score === undefined) return undefined
   return Math.max(0, Math.min(100, score))
@@ -582,7 +585,7 @@ export const GradesPage: SlotComponent<GradesPageProps> = (props) => {
                                 {t("grades.degreeCourse")}
                               </Badge>
                             )}
-                            {!grade.isPass && (
+                            {isGradeScored(grade) && !grade.isPass && (
                               <Badge
                                 variant="destructive"
                                 className="h-4 shrink-0 rounded-full px-1.5 text-[10px]"
@@ -590,7 +593,7 @@ export const GradesPage: SlotComponent<GradesPageProps> = (props) => {
                                 {t("grades.table.fail")}
                               </Badge>
                             )}
-                            {grade.isPass && (
+                            {isGradeScored(grade) && grade.isPass && (
                               <span className="sr-only">{t("grades.table.pass")}</span>
                             )}
                           </div>
@@ -614,9 +617,9 @@ export const GradesPage: SlotComponent<GradesPageProps> = (props) => {
                           <div className="flex items-baseline gap-1">
                             <span
                               className={
-                                grade.isPass
-                                  ? "text-lg leading-none font-bold text-foreground tabular-nums"
-                                  : "text-lg leading-none font-bold text-destructive tabular-nums"
+                                isGradeScored(grade) && !grade.isPass
+                                  ? "text-lg leading-none font-bold text-destructive tabular-nums"
+                                  : "text-lg leading-none font-bold text-foreground tabular-nums"
                               }
                             >
                               {grade.score || "-"}
@@ -699,15 +702,16 @@ export const GradesPage: SlotComponent<GradesPageProps> = (props) => {
                           {t("grades.degreeCourse")}
                         </Badge>
                       )}
-                      {grade.isPass ? (
-                        <Badge variant="default" className="text-[10px]">
-                          {t("grades.table.pass")}
-                        </Badge>
-                      ) : (
-                        <Badge variant="destructive" className="text-[10px]">
-                          {t("grades.table.fail")}
-                        </Badge>
-                      )}
+                      {isGradeScored(grade) &&
+                        (grade.isPass ? (
+                          <Badge variant="default" className="text-[10px]">
+                            {t("grades.table.pass")}
+                          </Badge>
+                        ) : (
+                          <Badge variant="destructive" className="text-[10px]">
+                            {t("grades.table.fail")}
+                          </Badge>
+                        ))}
                     </div>
                   </div>
                 </div>
@@ -770,15 +774,16 @@ export const GradesPage: SlotComponent<GradesPageProps> = (props) => {
                             {t("grades.degreeCourse")}
                           </Badge>
                         )}
-                        {selectedGrade.isPass ? (
-                          <Badge variant="default" className="text-[10px]">
-                            {t("grades.table.pass")}
-                          </Badge>
-                        ) : (
-                          <Badge variant="destructive" className="text-[10px]">
-                            {t("grades.table.fail")}
-                          </Badge>
-                        )}
+                        {isGradeScored(selectedGrade) &&
+                          (selectedGrade.isPass ? (
+                            <Badge variant="default" className="text-[10px]">
+                              {t("grades.table.pass")}
+                            </Badge>
+                          ) : (
+                            <Badge variant="destructive" className="text-[10px]">
+                              {t("grades.table.fail")}
+                            </Badge>
+                          ))}
                       </div>
                     </div>
 

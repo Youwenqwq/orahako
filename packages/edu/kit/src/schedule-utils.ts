@@ -178,7 +178,9 @@ export function findNextScheduleBlock(
 export function parseWeeks(weeksStr: string): number[] {
   const result = new Set<number>()
   if (!weeksStr) return []
-  const cleaned = weeksStr.replace(/[周第\s]/g, "")
+  const odd = weeksStr.includes("单")
+  const even = weeksStr.includes("双")
+  const cleaned = weeksStr.replace(/[周第单双\s()（）]/g, "")
   const parts = cleaned.split(/[,，]/)
   for (const part of parts) {
     if (part.includes("-")) {
@@ -191,7 +193,9 @@ export function parseWeeks(weeksStr: string): number[] {
       if (!Number.isNaN(n)) result.add(n)
     }
   }
-  return Array.from(result).sort((a, b) => a - b)
+  return Array.from(result)
+    .filter((week) => odd === even || (odd ? week % 2 === 1 : week % 2 === 0))
+    .sort((a, b) => a - b)
 }
 
 export function isCourseActiveInWeek(course: ScheduleCourse, week: number): boolean {
