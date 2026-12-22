@@ -1390,4 +1390,79 @@ describe("@orahako/ui-updater", () => {
       nativePackage: null,
     })
   })
+
+  it("does not report shellUpdateRequired when Android or Harmony is already on the latest web and shell version", async () => {
+    nativeAppMocks.getInfo.mockResolvedValue({
+      version: "1.7.0-beta.1",
+      build: "10700212",
+      id: "me.uwen.orahako",
+      name: "Orahako",
+    })
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          channels: {
+            beta: {
+              webVersion: "0.15.0-rc.1",
+              webDownloadUrl: "https://downloads.example.test/dist.zip",
+              webChecksum: WEB_SHA,
+              apkVersionCode: 10700210,
+              minApkVersionCode: 10700210,
+              apkDownloadUrl: "https://downloads.example.test/universal.apk",
+              apkChecksum: APK_SHA,
+              apkVariants: {
+                "arm64-v8a": {
+                  versionCode: 10700212,
+                  downloadUrl: "https://downloads.example.test/arm64.apk",
+                  checksum: APK_SHA,
+                },
+              },
+              minHarmonyVersionCode: 1000003,
+              hapDownloadUrl: "https://downloads.example.test/app.hap",
+              hapChecksum: APK_SHA,
+              releaseUrl: "https://github.com/Youwenqwq/orahako/releases/tag/v0.15.0-rc.1",
+            },
+          },
+        })
+      )
+    )
+
+    const androidService = new ConfiguredUpdateService({
+      manifestUrl: "https://orahako.example.test/api/version",
+      currentVersion: "0.15.0-rc.1",
+      getSupportedAbis: async () => ["arm64-v8a"],
+      native: {
+        isNative: true,
+        platform: "android",
+        capabilities: {} as PluginNativeService["capabilities"],
+      },
+    })
+    await expect(androidService.checkForUpdate({ channel: "beta" })).resolves.toMatchObject({
+      available: false,
+      shellUpdateRequired: false,
+      nativePackage: null,
+    })
+
+    nativeAppMocks.getInfo.mockResolvedValue({
+      version: "0.2.0",
+      build: "1000003",
+      id: "me.uwen.orahako",
+      name: "Orahako",
+    })
+    const harmonyService = new ConfiguredUpdateService({
+      manifestUrl: "https://orahako.example.test/api/version",
+      currentVersion: "0.15.0-rc.1",
+      native: {
+        isNative: true,
+        platform: "harmony",
+        capabilities: {} as PluginNativeService["capabilities"],
+      },
+    })
+    await expect(harmonyService.checkForUpdate({ channel: "beta" })).resolves.toMatchObject({
+      available: false,
+      shellUpdateRequired: false,
+      nativePackage: null,
+    })
+  })
 })

@@ -319,46 +319,61 @@ export class ConfiguredUpdateService implements PluginUpdateService {
         const requiredApkCode = webUpdateCandidate
           ? (webUpdateCandidate.minApkVersionCode ?? webUpdateCandidate.apkVersionCode ?? 0)
           : Infinity
-        if (installedBuild < requiredApkCode) {
-          const apkCandidate = await this.getApkUpdateCandidate(candidates, installedBuild)
+        const blockedByShellGate =
+          Boolean(webUpdateCandidate) && (installedBuild < 0 || installedBuild < requiredApkCode)
+        const shouldLookupApk =
+          blockedByShellGate || (installedBuild >= 0 && installedBuild < requiredApkCode)
+        const apkCandidate = shouldLookupApk
+          ? await this.getApkUpdateCandidate(candidates, installedBuild)
+          : undefined
+        if (apkCandidate) {
+          version = apkCandidate.webVersion
+          body = apkCandidate.body ?? ""
           shellUpdateRequired = true
           available = false
-          if (apkCandidate) {
-            version = apkCandidate.webVersion
-            body = apkCandidate.body ?? ""
-            nativePackage = {
-              kind: "apk",
-              downloadUrl: this.withMirror(mirror, apkCandidate.apkDownloadUrl!),
-              checksum: apkCandidate.apkChecksum!,
-            }
-            releaseUrl = apkCandidate.releaseUrl?.trim() ?? releaseUrl
+          nativePackage = {
+            kind: "apk",
+            downloadUrl: this.withMirror(mirror, apkCandidate.apkDownloadUrl!),
+            checksum: apkCandidate.apkChecksum!,
           }
+          releaseUrl = apkCandidate.releaseUrl?.trim() ?? releaseUrl
+        } else if (blockedByShellGate) {
+          shellUpdateRequired = true
+          available = false
         }
       } else if (this.isHarmonyUpdatePlatform()) {
         const installedBuild = await this.getInstalledBuild()
         const requiredHarmonyCode = webUpdateCandidate
           ? (webUpdateCandidate.minHarmonyVersionCode ?? 0)
           : Infinity
-        if (installedBuild < requiredHarmonyCode) {
-          const harmonyCandidate = this.getHarmonyShellUpdateCandidate(candidates, installedBuild)
+        const blockedByShellGate =
+          Boolean(webUpdateCandidate) &&
+          (installedBuild < 0 || installedBuild < requiredHarmonyCode)
+        const shouldLookupHarmony =
+          blockedByShellGate || (installedBuild >= 0 && installedBuild < requiredHarmonyCode)
+        const harmonyCandidate = shouldLookupHarmony
+          ? this.getHarmonyShellUpdateCandidate(candidates, installedBuild)
+          : undefined
+        if (harmonyCandidate) {
+          version = harmonyCandidate.webVersion
+          body = harmonyCandidate.body ?? ""
           shellUpdateRequired = true
           available = false
-          if (harmonyCandidate) {
-            version = harmonyCandidate.webVersion
-            body = harmonyCandidate.body ?? ""
-            releaseUrl = harmonyCandidate.releaseUrl?.trim() ?? ""
-            const hapDownloadUrl = harmonyCandidate.hapDownloadUrl?.trim()
-            nativePackage =
-              hapDownloadUrl && isSha256(harmonyCandidate.hapChecksum ?? "")
-                ? {
-                    kind: "hap",
-                    downloadUrl: this.withMirror(mirror, hapDownloadUrl),
-                    checksum: harmonyCandidate.hapChecksum!,
-                    fileName: `app-harmony-${harmonyCandidate.webVersion}-unsigned.hap`,
-                    mimeType: "openharmony.hap",
-                  }
-                : null
-          }
+          releaseUrl = harmonyCandidate.releaseUrl?.trim() ?? ""
+          const hapDownloadUrl = harmonyCandidate.hapDownloadUrl?.trim()
+          nativePackage =
+            hapDownloadUrl && isSha256(harmonyCandidate.hapChecksum ?? "")
+              ? {
+                  kind: "hap",
+                  downloadUrl: this.withMirror(mirror, hapDownloadUrl),
+                  checksum: harmonyCandidate.hapChecksum!,
+                  fileName: `app-harmony-${harmonyCandidate.webVersion}-unsigned.hap`,
+                  mimeType: "openharmony.hap",
+                }
+              : null
+        } else if (blockedByShellGate) {
+          shellUpdateRequired = true
+          available = false
         }
       }
 
