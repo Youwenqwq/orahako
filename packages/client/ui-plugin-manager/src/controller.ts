@@ -27,7 +27,7 @@ export interface PluginManagerController {
   markSessionInstalled(id: string): void
   clearSessionInstalled(id?: string): void
   refreshPackages(): Promise<readonly InstalledPluginSummary[]>
-  runAction(id: string, task: () => Promise<unknown>): Promise<void>
+  runAction(id: string, task: () => Promise<unknown>): Promise<boolean>
   dispose(): void
 }
 
@@ -74,15 +74,19 @@ export function createPluginManagerController(options: {
     }
   })
 
-  const runAction = async (id: string, task: () => Promise<unknown>): Promise<void> => {
-    if (disposed) return
-    if (activity.getSnapshot().busyId !== null || installing.getSnapshot().length > 0) return
+  const runAction = async (id: string, task: () => Promise<unknown>): Promise<boolean> => {
+    if (disposed) return false
+    if (activity.getSnapshot().busyId !== null || installing.getSnapshot().length > 0) {
+      return false
+    }
     update({ busyId: id })
     try {
       await task()
       await refreshPackages()
+      return true
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error))
+      return false
     } finally {
       update({ busyId: null })
     }

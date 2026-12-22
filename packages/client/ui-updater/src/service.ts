@@ -319,48 +319,46 @@ export class ConfiguredUpdateService implements PluginUpdateService {
         const requiredApkCode = webUpdateCandidate
           ? (webUpdateCandidate.minApkVersionCode ?? webUpdateCandidate.apkVersionCode ?? 0)
           : Infinity
-        const apkCandidate =
-          installedBuild < requiredApkCode
-            ? await this.getApkUpdateCandidate(candidates, installedBuild)
-            : undefined
-        if (apkCandidate) {
-          version = apkCandidate.webVersion
-          body = apkCandidate.body ?? ""
+        if (installedBuild < requiredApkCode) {
+          const apkCandidate = await this.getApkUpdateCandidate(candidates, installedBuild)
           shellUpdateRequired = true
-          nativePackage = {
-            kind: "apk",
-            downloadUrl: this.withMirror(mirror, apkCandidate.apkDownloadUrl!),
-            checksum: apkCandidate.apkChecksum!,
-          }
-          releaseUrl = apkCandidate.releaseUrl?.trim() ?? releaseUrl
           available = false
+          if (apkCandidate) {
+            version = apkCandidate.webVersion
+            body = apkCandidate.body ?? ""
+            nativePackage = {
+              kind: "apk",
+              downloadUrl: this.withMirror(mirror, apkCandidate.apkDownloadUrl!),
+              checksum: apkCandidate.apkChecksum!,
+            }
+            releaseUrl = apkCandidate.releaseUrl?.trim() ?? releaseUrl
+          }
         }
       } else if (this.isHarmonyUpdatePlatform()) {
         const installedBuild = await this.getInstalledBuild()
         const requiredHarmonyCode = webUpdateCandidate
           ? (webUpdateCandidate.minHarmonyVersionCode ?? 0)
           : Infinity
-        const harmonyCandidate =
-          installedBuild < requiredHarmonyCode
-            ? this.getHarmonyShellUpdateCandidate(candidates, installedBuild)
-            : undefined
-        if (harmonyCandidate) {
-          version = harmonyCandidate.webVersion
-          body = harmonyCandidate.body ?? ""
+        if (installedBuild < requiredHarmonyCode) {
+          const harmonyCandidate = this.getHarmonyShellUpdateCandidate(candidates, installedBuild)
           shellUpdateRequired = true
           available = false
-          releaseUrl = harmonyCandidate.releaseUrl?.trim() ?? ""
-          const hapDownloadUrl = harmonyCandidate.hapDownloadUrl?.trim()
-          nativePackage =
-            hapDownloadUrl && isSha256(harmonyCandidate.hapChecksum ?? "")
-              ? {
-                  kind: "hap",
-                  downloadUrl: this.withMirror(mirror, hapDownloadUrl),
-                  checksum: harmonyCandidate.hapChecksum!,
-                  fileName: `app-harmony-${harmonyCandidate.webVersion}-unsigned.hap`,
-                  mimeType: "openharmony.hap",
-                }
-              : null
+          if (harmonyCandidate) {
+            version = harmonyCandidate.webVersion
+            body = harmonyCandidate.body ?? ""
+            releaseUrl = harmonyCandidate.releaseUrl?.trim() ?? ""
+            const hapDownloadUrl = harmonyCandidate.hapDownloadUrl?.trim()
+            nativePackage =
+              hapDownloadUrl && isSha256(harmonyCandidate.hapChecksum ?? "")
+                ? {
+                    kind: "hap",
+                    downloadUrl: this.withMirror(mirror, hapDownloadUrl),
+                    checksum: harmonyCandidate.hapChecksum!,
+                    fileName: `app-harmony-${harmonyCandidate.webVersion}-unsigned.hap`,
+                    mimeType: "openharmony.hap",
+                  }
+                : null
+          }
         }
       }
 
@@ -541,8 +539,13 @@ export class ConfiguredUpdateService implements PluginUpdateService {
   }
 
   private async getInstalledBuild(): Promise<number> {
-    const installed = await getNativeHostBridge().app?.getInfo()
-    return Number(installed?.build)
+    try {
+      const installed = await getNativeHostBridge().app?.getInfo()
+      const build = Number(installed?.build)
+      return Number.isFinite(build) && build >= 0 ? build : -1
+    } catch {
+      return -1
+    }
   }
 
   private async getApkUpdateCandidate(
@@ -558,16 +561,21 @@ export class ConfiguredUpdateService implements PluginUpdateService {
 
     const sorted = candidates
       .flatMap((candidate) => {
-        const apk = resolveApk(candidate, supportedAbis)
-        if (!apk || apk.versionCode <= installedBuild) return []
-        return [
-          {
-            ...candidate,
-            apkVersionCode: apk.versionCode,
-            apkDownloadUrl: apk.downloadUrl,
-            apkChecksum: apk.checksum,
-          },
-        ]
+        try {
+          const apk = resolveApk(candidate, supportedAbis)
+          if (!apk || apk.versionCode <= installedBuild) return []
+          return [
+            {
+              ...candidate,
+              apkVersionCode: apk.versionCode,
+              apkDownloadUrl: apk.downloadUrl,
+              apkChecksum: apk.checksum,
+            },
+          ]
+        } catch {
+          // Skip individual malformed or ABI-incompatible candidates instead of failing the whole check.
+          return []
+        }
       })
       .sort((a, b) => (a.apkVersionCode ?? 0) - (b.apkVersionCode ?? 0))
     return sorted[sorted.length - 1]

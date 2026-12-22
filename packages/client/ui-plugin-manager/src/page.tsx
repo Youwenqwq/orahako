@@ -82,6 +82,7 @@ import {
   formatIncompatibilityReason,
   InstallConfirmDialog,
   renderPluginAppearanceAction,
+  useConfirmationDialog,
   WithdrawnNotice,
 } from "./shared"
 import type { PLUGIN_MANAGER_PAGE_CHILDREN } from "./slots-declare"
@@ -134,7 +135,7 @@ export interface PluginsPageInject {
   readonly disablePlugin: (id: string) => void
   readonly isProtected: (id: string) => boolean
   readonly refreshPackages: () => Promise<readonly InstalledPluginSummary[]>
-  readonly runAction: (id: string, task: () => Promise<unknown>) => Promise<void>
+  readonly runAction: (id: string, task: () => Promise<unknown>) => Promise<boolean>
   readonly installPackage: (input: Uint8Array | ArrayBuffer | Blob) => Promise<PluginManifest>
   readonly uninstallPlugin: (id: string) => Promise<void>
   readonly installFromUrl: (
@@ -336,8 +337,11 @@ export const PluginsPage: SlotComponent<PluginsPageProps> = (props) => {
     })
   }, [])
   const sideloadInputRef = useRef<HTMLInputElement>(null)
-  const checkingRef = useRef(false)
+  const fetchSeqRef = useRef(0)
   const initialFetchUrlRef = useRef<string | undefined>(undefined)
+  const { confirm: confirmWithDialog, dialog: confirmationDialog } = useConfirmationDialog(t)
+  const confirmPrompt = (message: string): Promise<boolean> =>
+    confirmUninstall ? Promise.resolve(confirmUninstall(message)) : confirmWithDialog(message)
 
   const {
     busyId,
@@ -406,8 +410,7 @@ export const PluginsPage: SlotComponent<PluginsPageProps> = (props) => {
   const activeThemeId = preference.activeTheme ?? getActiveTheme?.() ?? ""
 
   const refreshMarket = useCallback(async () => {
-    if (checkingRef.current) return
-    checkingRef.current = true
+    const seq = ++fetchSeqRef.current
     setChecking(true)
     setMarketError(undefined)
     try {
@@ -415,6 +418,7 @@ export const PluginsPage: SlotComponent<PluginsPageProps> = (props) => {
         throw new Error("The active composition does not provide a plugin market")
       }
       const resolved = await loadPluginMarket(marketUrl)
+      if (seq !== fetchSeqRef.current) return
       setMarket(resolved)
       setMarketOffline(resolved.stale)
       if (!resolved.stale) {
@@ -422,18 +426,22 @@ export const PluginsPage: SlotComponent<PluginsPageProps> = (props) => {
         syncPluginUpdates?.(resolved.index)
       }
       void loadPluginMarketStats(marketUrl).then((statsIndex) => {
-        if (statsIndex) setMarketStats(statsIndex.plugins)
+        if (seq === fetchSeqRef.current && statsIndex) setMarketStats(statsIndex.plugins)
       })
     } catch (error) {
+      if (seq !== fetchSeqRef.current) return
       setMarketOffline(false)
       setMarketError(error instanceof Error ? error.message : String(error))
     } finally {
-      checkingRef.current = false
-      setChecking(false)
+      if (seq === fetchSeqRef.current) setChecking(false)
     }
   }, [actions, marketUrl, syncPluginUpdates])
 
   useEffect(() => {
+    // Invalidate any in-flight market request from a previous customMarketUrl so
+    // late responses cannot overwrite state for the newly selected market.
+    fetchSeqRef.current += 1
+    setChecking(false)
     setMarket(marketUrl ? loadCachedPluginMarket(marketUrl) : undefined)
     setMarketStats(marketUrl ? loadCachedPluginMarketStats(marketUrl)?.plugins : undefined)
     setMarketOffline(false)
@@ -470,13 +478,16 @@ export const PluginsPage: SlotComponent<PluginsPageProps> = (props) => {
     return () => registerPullRefresh(undefined)
   }, [marketUrl, refreshMarket, refreshPackages, registerPullRefresh])
 
-  const askConfirmFormFactor = (name: string, formFactors?: readonly PluginFormFactor[]): boolean =>
+  const askConfirmFormFactor = (
+    name: string,
+    formFactors?: readonly PluginFormFactor[]
+  ): Promise<boolean> =>
     confirmExclusiveFormFactor({
       name,
       formFactors,
       currentFormFactor,
       t,
-      confirmPrompt: confirmUninstall,
+      confirmPrompt,
     })
 
   async function executeInstallRelease(
@@ -499,7 +510,7 @@ export const PluginsPage: SlotComponent<PluginsPageProps> = (props) => {
     if (!marketUrl || plugin.withdrawn) return
     const release = selectCompatibleRelease(plugin, appVersion, platform, nativeCapabilities)
     if (!release) return
-    if (!askConfirmFormFactor(plugin.name, release.formFactors)) return
+    if (!(await askConfirmFormFactor(plugin.name, release.formFactors))) return
     const hasDeclaredHosts = Boolean(release.hosts && release.hosts.length > 0)
     const hasMissingNativeCapabilities = (release.nativeCapabilities ?? []).some(
       (capability) => !nativeCapabilities.includes(capability)
@@ -791,7 +802,7 @@ export const PluginsPage: SlotComponent<PluginsPageProps> = (props) => {
         activeThemeId,
         locked,
         currentFormFactor,
-        confirmPrompt: confirmUninstall,
+        confirmPrompt,
         setActiveShell,
         setActiveTheme,
         openThemeSettings,
@@ -808,15 +819,6 @@ export const PluginsPage: SlotComponent<PluginsPageProps> = (props) => {
     } else {
       setDetailPluginId(id)
     }
-  }
-
-  const askConfirmUninstall = (name: string): boolean => {
-    const promptText = t("uninstallConfirm", { name })
-    if (confirmUninstall) return confirmUninstall(promptText)
-    if (typeof window !== "undefined" && typeof window.confirm === "function") {
-      return window.confirm(promptText)
-    }
-    return true
   }
 
   const handleSideloadClick = (): void => {
@@ -1140,12 +1142,16 @@ export const PluginsPage: SlotComponent<PluginsPageProps> = (props) => {
                                   className="h-7 rounded-lg px-2.5 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
                                   disabled={locked}
                                   onClick={() => {
-                                    if (askConfirmUninstall(plugin.name)) {
-                                      void runAction(plugin.id, async () => {
+                                    void (async () => {
+                                      const accepted = await confirmPrompt(
+                                        t("uninstallConfirm", { name: plugin.name })
+                                      )
+                                      if (!accepted) return
+                                      await runAction(plugin.id, async () => {
                                         await uninstallPlugin(plugin.id)
                                         clearSessionInstalled?.(plugin.id)
                                       })
-                                    }
+                                    })()
                                   }}
                                 >
                                   <Trash2 className="size-3.5" />
@@ -1311,6 +1317,7 @@ export const PluginsPage: SlotComponent<PluginsPageProps> = (props) => {
         onCancel={() => setPendingInstall(null)}
         onConfirm={() => void confirmPendingInstall()}
       />
+      {confirmationDialog}
 
       <Dialog open={sideloadDialogOpen} onOpenChange={setSideloadDialogOpen}>
         <DialogContent className="sm:max-w-md" data-plugin-sideload-dialog="">

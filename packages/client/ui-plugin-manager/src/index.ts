@@ -413,10 +413,22 @@ export const pluginManagerPlugin = definePlugin({
           },
           navigateBack: () => {
             const tab = controller.activity.getSnapshot().activeTab
-            ctx.router.push({
+            const fallback = {
               route: "plugins",
               ...(tab !== "discover" ? { params: { tab } } : {}),
-            })
+            }
+            if (typeof window === "undefined") {
+              ctx.router.replace(fallback)
+              return
+            }
+            const state = window.history?.state as { orahakoIndex?: unknown } | null
+            const index = typeof state?.orahakoIndex === "number" ? state.orahakoIndex : undefined
+            const hasHistory = index !== undefined ? index > 0 : window.history.length > 1
+            if (hasHistory) {
+              ctx.router.back()
+            } else {
+              ctx.router.replace(fallback)
+            }
           },
           hooks: {
             location: ctx.router.current,

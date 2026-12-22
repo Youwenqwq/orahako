@@ -444,7 +444,7 @@ describe("@orahako/ui-updater", () => {
     })
   })
 
-  it("selects the matching ABI split and rejects unsupported or incomplete ABI metadata", async () => {
+  it("selects the matching ABI split and skips unsupported or incomplete ABI candidates safely", async () => {
     const manifest = {
       webVersion: "1.1.0",
       minApkVersionCode: 110,
@@ -509,9 +509,11 @@ describe("@orahako/ui-updater", () => {
       shellUpdateRequired: true,
     })
 
-    await expect(check(async () => ["x86_64"])).rejects.toThrow(
-      "No APK variant supports this device ABI"
-    )
+    await expect(check(async () => ["x86_64"])).resolves.toMatchObject({
+      available: false,
+      shellUpdateRequired: true,
+      nativePackage: null,
+    })
 
     fetchMock.mockResolvedValueOnce(
       jsonResponse({
@@ -525,9 +527,11 @@ describe("@orahako/ui-updater", () => {
         },
       })
     )
-    await expect(check(async () => ["arm64-v8a"])).rejects.toThrow(
-      "incomplete arm64-v8a APK metadata"
-    )
+    await expect(check(async () => ["arm64-v8a"])).resolves.toMatchObject({
+      available: false,
+      shellUpdateRequired: true,
+      nativePackage: null,
+    })
   })
 
   it("offers the next consecutive base release to an installed ABI split", async () => {
@@ -878,7 +882,9 @@ describe("@orahako/ui-updater", () => {
         await runtime.startAndWait(id)
       }
 
-      expect(invokeSpy).toHaveBeenCalledWith("native.ota", "notifyAppReady", undefined)
+      await vi.waitFor(() =>
+        expect(invokeSpy).toHaveBeenCalledWith("native.ota", "notifyAppReady", undefined)
+      )
 
       const updater = runtime.context.get("updater") as PluginUpdateService
       expect(updater).toBeDefined()
@@ -1204,5 +1210,184 @@ describe("@orahako/ui-updater", () => {
         value: originalNavigator,
       })
     }
+  })
+
+  it("defers notifyAppReady until two animation frames and cancels pending frames on dispose", async () => {
+    const rafCallbacks = new Map<number, FrameRequestCallback>()
+    let nextRafId = 1
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      const id = nextRafId++
+      rafCallbacks.set(id, cb)
+      return id
+    })
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+      rafCallbacks.delete(id)
+    })
+
+    const createInvokeSpy = () =>
+      vi.fn<(id: string, method: string, payload?: unknown) => Promise<unknown>>(async () => ({}))
+    const startNativeRuntime = async (
+      invokeSpy: (id: string, method: string, payload?: unknown) => Promise<unknown>
+    ) => {
+      const fakeNativePlugin = definePlugin({
+        manifest: {
+          id: `test.native.${nextRafId}`,
+          name: "Fake Native",
+          version: "1.0.0",
+          apiVersion: PLUGIN_API_VERSION,
+          kind: "runtime",
+          entry: "index.js",
+          provides: ["native"],
+        },
+        apply(ctx) {
+          const nativeService: PluginNativeService = {
+            isNative: true,
+            platform: "android",
+            capabilities: {
+              list: () => [],
+              has: () => false,
+              acquire: async () => async () => {},
+              invoke: invokeSpy as PluginNativeService["capabilities"]["invoke"],
+            },
+            onForeground: () => () => {},
+            getDeviceInfo: async () => undefined,
+            saveImage: async () => ({ uri: "file:///img.png" }),
+            requestNotificationPermission: async () => true,
+            requestExactAlarmPermission: async () => true,
+            requestBatteryOptimizationExemption: async () => true,
+          }
+          ctx.set("native", nativeService)
+        },
+      })
+      const runtime = new PluginRuntime()
+      runtime.register(slotRegistryPlugin, "builtin")
+      runtime.register(i18nRegistryPlugin, "builtin")
+      runtime.register(storageRuntimePlugin, "builtin")
+      runtime.register(fakeNativePlugin, "builtin")
+      runtime.register(updaterPlugin, "builtin", { currentVersion: "1.0.0" })
+      for (const id of [
+        slotRegistryPlugin.manifest.id,
+        i18nRegistryPlugin.manifest.id,
+        storageRuntimePlugin.manifest.id,
+        fakeNativePlugin.manifest.id,
+        updaterPlugin.manifest.id,
+      ]) {
+        await runtime.startAndWait(id)
+      }
+      return runtime
+    }
+
+    const runPendingRaf = () => {
+      const pending = [...rafCallbacks.entries()]
+      rafCallbacks.clear()
+      for (const [, cb] of pending) cb(performance.now())
+    }
+
+    const readySpy = createInvokeSpy()
+    const firstRuntime = await startNativeRuntime(readySpy)
+    try {
+      expect(readySpy).not.toHaveBeenCalled()
+      runPendingRaf()
+      await Promise.resolve()
+      expect(readySpy).not.toHaveBeenCalled()
+      runPendingRaf()
+      await vi.waitFor(() => expect(readySpy).toHaveBeenCalledTimes(1))
+      expect(readySpy).toHaveBeenCalledWith("native.ota", "notifyAppReady", undefined)
+    } finally {
+      firstRuntime.dispose()
+    }
+
+    rafCallbacks.clear()
+    const cancelledSpy = createInvokeSpy()
+    const secondRuntime = await startNativeRuntime(cancelledSpy)
+    expect(rafCallbacks.size).toBe(1)
+    secondRuntime.dispose()
+    expect(rafCallbacks.size).toBe(0)
+    runPendingRaf()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(cancelledSpy).not.toHaveBeenCalledWith("native.ota", "notifyAppReady", undefined)
+  })
+
+  it("skips broken APK candidates while keeping valid ones and fails closed on invalid shell build", async () => {
+    const brokenBuildInfo = {
+      build: "invalid-build",
+      version: "1.0.0",
+      id: "me.uwen.orahako",
+      name: "Orahako",
+    }
+    nativeAppMocks.getInfo.mockResolvedValueOnce(brokenBuildInfo).mockResolvedValueOnce({
+      ...brokenBuildInfo,
+      build: "-5",
+    })
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          webVersion: "1.1.0",
+          webDownloadUrl: "https://downloads.example.test/dist-1.1.0.zip",
+          webChecksum: WEB_SHA,
+          channels: {
+            stable: {
+              webVersion: "1.1.0",
+              minApkVersionCode: 200,
+              apkVersionCode: 120,
+              apkDownloadUrl: "https://downloads.example.test/broken.apk",
+              apkChecksum: "broken",
+            },
+            canary: {
+              webVersion: "1.2.0-canary.1",
+              minApkVersionCode: 999,
+              apkVersionCode: 130,
+              apkDownloadUrl: "https://downloads.example.test/canary.apk",
+              apkChecksum: APK_SHA,
+            },
+          },
+        })
+      )
+    )
+
+    const service = new ConfiguredUpdateService({
+      manifestUrl: "https://orahako.example.test/api/version",
+      currentVersion: "1.0.0",
+      getSupportedAbis: async () => ["arm64-v8a"],
+      native: {
+        isNative: true,
+        platform: "android",
+        capabilities: {} as PluginNativeService["capabilities"],
+      },
+    })
+
+    // Installed build is invalid (-1 after validation): Web OTA is never offered (fail-closed),
+    // and the broken stable candidate is skipped while the valid canary APK is selected.
+    const canaryInfo = await service.checkForUpdate({ channel: "canary" })
+    expect(canaryInfo).toMatchObject({
+      available: false,
+      shellUpdateRequired: true,
+      nativePackage: {
+        kind: "apk",
+        downloadUrl: "https://downloads.example.test/canary.apk",
+        checksum: APK_SHA,
+      },
+    })
+
+    // Second call (-5 build) sees no valid candidate on stable alone -> fail-closed shell fallback.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          webVersion: "1.1.0",
+          webDownloadUrl: "https://downloads.example.test/dist-1.1.0.zip",
+          webChecksum: WEB_SHA,
+          minApkVersionCode: 100,
+          apkVersionCode: 120,
+          apkChecksum: "broken",
+        })
+      )
+    )
+    await expect(service.checkForUpdate({ channel: "stable" })).resolves.toMatchObject({
+      available: false,
+      shellUpdateRequired: true,
+      nativePackage: null,
+    })
   })
 })

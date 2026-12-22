@@ -9,7 +9,8 @@ import {
   RotateCcw,
   Settings,
 } from "lucide-react"
-import { useCallback, useState } from "react"
+import { useCallback, useRef, useState } from "react"
+import { toast } from "sonner"
 import type { DerivedComponentProps, ObservableSource, SlotComponent } from "@orahako/sdk"
 import type { PluginUpdateService, UpdateChannel, UpdateInfo } from "./contract"
 import {
@@ -112,6 +113,9 @@ export const UpdaterAboutSection: SlotComponent<UpdaterAboutSectionProps> = (pro
   const [dialogCustomValue, setDialogCustomValue] = useState("")
   const [showIosInstructions, setShowIosInstructions] = useState(false)
   const [promptingInstall, setPromptingInstall] = useState(false)
+  const [showResetDialog, setShowResetDialog] = useState(false)
+  const [resetting, setResetting] = useState(false)
+  const requestIdRef = useRef(0)
 
   const openMirrorDialog = useCallback(() => {
     const isPreset = mirrors.some((m) => m.value === mirror)
@@ -134,6 +138,7 @@ export const UpdaterAboutSection: SlotComponent<UpdaterAboutSectionProps> = (pro
   const selectChannel = useCallback(
     (nextChannel: UpdateChannel) => {
       if (nextChannel !== channel) {
+        requestIdRef.current += 1
         performHaptic("segmentTick")
         actions.setChannel(nextChannel)
         setCheckPhase("idle")
@@ -153,6 +158,7 @@ export const UpdaterAboutSection: SlotComponent<UpdaterAboutSectionProps> = (pro
           : dialogPreset
     actions.setMirror(nextMirror)
     if (nextMirror !== mirror) {
+      requestIdRef.current += 1
       setCheckPhase("idle")
       setErrorMsg("")
     }
@@ -161,6 +167,7 @@ export const UpdaterAboutSection: SlotComponent<UpdaterAboutSectionProps> = (pro
 
   const handleCheck = useCallback(async () => {
     if (!native) return
+    const requestId = ++requestIdRef.current
     setCheckPhase("checking")
     try {
       const info = await updater.checkForUpdate({
@@ -168,6 +175,7 @@ export const UpdaterAboutSection: SlotComponent<UpdaterAboutSectionProps> = (pro
         mirror,
         channel,
       })
+      if (requestId !== requestIdRef.current) return
       if (info.available || info.shellUpdateRequired) {
         blurActiveElement()
         onPresentUpdate(info)
@@ -176,6 +184,7 @@ export const UpdaterAboutSection: SlotComponent<UpdaterAboutSectionProps> = (pro
         setCheckPhase("up-to-date")
       }
     } catch (error) {
+      if (requestId !== requestIdRef.current) return
       const message = error instanceof Error ? error.message : ""
       setErrorMsg(message === "RATE_LIMIT" ? t("errorRateLimit") : t("errorNetwork"))
       setCheckPhase("error")
@@ -183,13 +192,19 @@ export const UpdaterAboutSection: SlotComponent<UpdaterAboutSectionProps> = (pro
   }, [channel, mirror, native, onPresentUpdate, t, updater])
 
   const handleReset = useCallback(async () => {
+    if (resetting) return
+    setResetting(true)
     try {
       await updater.resetToBuiltin()
       setCheckPhase("idle")
+      setShowResetDialog(false)
+      toast.success(t("resetToFactorySuccess"))
     } catch {
-      // Ignore reset errors on unmodified bundles.
+      toast.error(t("resetToFactoryError"))
+    } finally {
+      setResetting(false)
     }
-  }, [updater])
+  }, [resetting, t, updater])
 
   const showInstallRow =
     !native &&
@@ -313,7 +328,7 @@ export const UpdaterAboutSection: SlotComponent<UpdaterAboutSectionProps> = (pro
                     <Settings className="size-3.5" />
                     {t("mirrorSettings")}
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={() => void handleReset()}>
+                  <Button size="sm" variant="ghost" onClick={() => setShowResetDialog(true)}>
                     {t("resetToFactory")}
                   </Button>
                 </div>
@@ -455,7 +470,7 @@ export const UpdaterAboutSection: SlotComponent<UpdaterAboutSectionProps> = (pro
                       variant="ghost"
                       onClick={() => {
                         setShowMirrorDialog(false)
-                        void handleReset()
+                        setShowResetDialog(true)
                       }}
                     >
                       <RotateCcw className="size-3.5" />
@@ -474,6 +489,31 @@ export const UpdaterAboutSection: SlotComponent<UpdaterAboutSectionProps> = (pro
           </ResponsiveModal>
         </>
       )}
+
+      <Dialog open={showResetDialog} onOpenChange={setShowResetDialog}>
+        <DialogContent data-updater-reset-dialog="">
+          <DialogHeader>
+            <DialogTitle>{t("resetToFactory")}</DialogTitle>
+            <DialogDescription>{t("resetToFactoryConfirmDesc")}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              disabled={resetting}
+              onClick={() => setShowResetDialog(false)}
+            >
+              {t("cancel")}
+            </Button>
+            <Button
+              data-updater-reset-confirm=""
+              disabled={resetting}
+              onClick={() => void handleReset()}
+            >
+              {t("confirm")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

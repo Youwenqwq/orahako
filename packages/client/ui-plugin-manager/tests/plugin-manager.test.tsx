@@ -1,7 +1,8 @@
 import { zipSync } from "fflate"
-import { act } from "react"
+import { act, type ReactElement } from "react"
 import { createRoot } from "react-dom/client"
 import { renderToStaticMarkup } from "react-dom/server"
+import { toast } from "sonner"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 vi.hoisted(() => {
@@ -20,7 +21,16 @@ vi.hoisted(() => {
   }
 })
 import * as SdkNamespace from "@orahako/sdk"
-import { definePlugin, PLUGIN_API_VERSION, type MarketplaceIndex } from "@orahako/sdk"
+import {
+  createObservableSource,
+  definePlugin,
+  PLUGIN_API_VERSION,
+  type MarketplaceIndex,
+  type MarketplacePlugin,
+  type PluginManagerState,
+  type PluginManifest,
+  type PluginUIServiceSnapshot,
+} from "@orahako/sdk"
 import { createMemoryPackageBackend, PluginHost, PluginPackageStore } from "@orahako/kernel"
 import { i18nRegistryPlugin } from "@orahako/runtime-i18n"
 import { routerRuntimePlugin } from "@orahako/runtime-router"
@@ -32,12 +42,16 @@ import {
   groupByPluginCategory,
   pluginCategory,
   pluginManagerPlugin,
+  pluginsDictionary,
   resolveCategoryIconName,
   resolveCategoryLabel,
   resolvePluginCategories,
   type PluginManagerPreferencesStoreInstance,
   type PluginsPageInject,
 } from "../src/index"
+import { createPluginManagerController } from "../src/controller"
+import { PluginDetailContent } from "../src/detail-page"
+import { renderPluginAppearanceAction, type AppearanceActionContext } from "../src/shared"
 
 class MiniDomNode {
   readonly nodeType: number
@@ -4923,5 +4937,186 @@ describe("@orahako/ui-plugin-manager", () => {
     } finally {
       host.dispose()
     }
+  })
+
+  it("runAction resolves boolean success and rejects overlapping or failed actions", async () => {
+    const toastSpy = vi.spyOn(toast, "error").mockImplementation(() => "toast-id" as never)
+    const installing = createObservableSource<readonly string[]>([])
+    const controller = createPluginManagerController({
+      listInstalled: async () => [],
+      installing,
+    })
+
+    expect(await controller.runAction("ok", async () => {})).toBe(true)
+    expect(await controller.runAction("fail", async () => Promise.reject(new Error("boom")))).toBe(
+      false
+    )
+    expect(toastSpy).toHaveBeenCalledWith("boom")
+
+    const gate = Promise.withResolvers<void>()
+    const first = controller.runAction("slow", () => gate.promise)
+    expect(controller.activity.getSnapshot().busyId).toBe("slow")
+    expect(await controller.runAction("overlap", async () => {})).toBe(false)
+    gate.resolve()
+    expect(await first).toBe(true)
+    expect(controller.activity.getSnapshot().busyId).toBeNull()
+
+    controller.dispose()
+    expect(await controller.runAction("after-dispose", async () => {})).toBe(false)
+  })
+
+  it("confirms uninstall through Dialog and navigates back only after a successful runAction", async () => {
+    const confirmSpy = vi.fn(() => true)
+    vi.stubGlobal("window", { ...globalThis.window, confirm: confirmSpy })
+    const manifest = {
+      id: "campus.ext",
+      name: "Campus Ext",
+      version: "1.0.0",
+      kind: "feature",
+      entry: "index.js",
+      apiVersion: 1,
+    } as unknown as PluginManifest
+    const marketPlugin: MarketplacePlugin = {
+      id: "campus.ext",
+      name: "Campus Ext",
+      summary: "Demo",
+      author: "tester",
+      trust: "verified",
+      categories: [],
+      versions: [],
+    }
+    const uninstallPlugin = vi.fn(async () => {})
+    const onUninstalled = vi.fn()
+    const navigateBack = vi.fn()
+    let succeed = false
+    const runAction = vi.fn(async (_id: string, task: () => Promise<unknown>) => {
+      try {
+        await task()
+        return succeed
+      } catch {
+        return false
+      }
+    })
+
+    const t = (key: string, params?: Record<string, string | number>): string => {
+      const raw = (pluginsDictionary.zh as Record<string, unknown>)[key]
+      const text = typeof raw === "string" ? raw : key
+      return params
+        ? text.replace(/\{(\w+)\}/g, (_, name: string) => String(params[name] ?? ""))
+        : text
+    }
+
+    const dom = mountDom()
+    try {
+      await dom.render(
+        <DialogScopeProvider container={dom.container as never} scopedModal>
+          <PluginDetailContent
+            pluginId="campus.ext"
+            t={t}
+            locale="zh"
+            states={[{ manifest, source: "external", status: "active" } as PluginManagerState]}
+            packages={[]}
+            installing={[]}
+            busyId={null}
+            appVersion="1.0.0"
+            platform="web"
+            nativeCapabilities={[]}
+            market={{
+              index: { schemaVersion: 1, updatedAt: "", plugins: [marketPlugin] },
+              stale: false,
+            }}
+            loadErrors={new Map()}
+            enablePlugin={async () => {}}
+            disablePlugin={() => {}}
+            isProtected={() => false}
+            runAction={runAction}
+            uninstallPlugin={uninstallPlugin}
+            installFromUrl={async () => manifest}
+            onUninstalled={onUninstalled}
+            openPluginDetail={() => {}}
+            navigateBack={navigateBack}
+          />
+        </DialogScopeProvider>
+      )
+      const click = async (node: MiniDomNode | undefined) => {
+        expect(node).toBeDefined()
+        await act(async () => {
+          const onClick = findReactProps(node!).onClick as (() => void) | undefined
+          onClick?.()
+          await new Promise((resolve) => setTimeout(resolve, 20))
+        })
+      }
+
+      // Cancel path never runs the uninstall task or window.confirm.
+      await click(findButton(dom.container, "卸载"))
+      expect(findButton(dom.container, "取消")).toBeDefined()
+      await click(findButton(dom.container, "取消"))
+      expect(uninstallPlugin).not.toHaveBeenCalled()
+      expect(confirmSpy).not.toHaveBeenCalled()
+
+      // runAction returning false leaves the user on the detail view without callbacks.
+      await click(findButton(dom.container, "卸载"))
+      await click(findButton(dom.container, "确定"))
+      expect(uninstallPlugin).toHaveBeenCalledTimes(1)
+      expect(onUninstalled).not.toHaveBeenCalled()
+      expect(navigateBack).not.toHaveBeenCalled()
+
+      // runAction resolving true invokes both callbacks and never touches window.confirm.
+      succeed = true
+      await click(findButton(dom.container, "卸载"))
+      await click(findButton(dom.container, "确定"))
+      expect(uninstallPlugin).toHaveBeenCalledTimes(2)
+      expect(onUninstalled).toHaveBeenCalledWith("campus.ext")
+      expect(navigateBack).toHaveBeenCalledTimes(1)
+      expect(confirmSpy).not.toHaveBeenCalled()
+    } finally {
+      await dom.unmount()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("confirms exclusive form-factor shell switches asynchronously without window.confirm", async () => {
+    const confirmPrompt = vi
+      .fn<(message: string) => Promise<boolean>>()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true)
+    const setActiveShell = vi.fn()
+    const ctx: AppearanceActionContext = {
+      t: (key) => (pluginsDictionary.zh as unknown as Record<string, string>)[key] ?? key,
+      uiSnapshot: {
+        pages: [],
+        navigation: [],
+        navigationGroups: [],
+        themes: [],
+        shells: [
+          {
+            pluginId: "demo.shell",
+            id: "alt",
+            name: "Alt Shell",
+            generation: 1,
+            component: () => null,
+          },
+        ] as unknown as PluginUIServiceSnapshot["shells"],
+      },
+      activeShellId: "orahako.shell:default",
+      defaultShellId: "orahako.shell:default",
+      activeThemeId: "",
+      locked: false,
+      currentFormFactor: "desktop",
+      confirmPrompt,
+      setActiveShell,
+    }
+
+    const button = renderPluginAppearanceAction(ctx, "demo.shell", "active", "Alt Shell", [
+      "mobile",
+    ]) as ReactElement<{ onClick: () => Promise<void> }>
+    expect(button).toBeDefined()
+    await button.props.onClick()
+    expect(confirmPrompt).toHaveBeenCalledTimes(1)
+    expect(setActiveShell).not.toHaveBeenCalled()
+
+    await button.props.onClick()
+    expect(confirmPrompt).toHaveBeenCalledTimes(2)
+    expect(setActiveShell).toHaveBeenCalledWith("demo.shell:alt")
   })
 })

@@ -315,8 +315,19 @@ export const updaterPlugin = definePlugin<
     pwa.start()
 
     let disposed = false
+    let readyRaf1: number | undefined
+    let readyRaf2: number | undefined
+    let readyTimer: ReturnType<typeof setTimeout> | undefined
+
     ctx.effect(() => () => {
       disposed = true
+      if (readyRaf1 !== undefined && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(readyRaf1)
+      }
+      if (readyRaf2 !== undefined && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(readyRaf2)
+      }
+      clearTimeout(readyTimer)
       unsubPwaStatus()
       if (pwaToastVisible) {
         pwaToastVisible = false
@@ -328,9 +339,19 @@ export const updaterPlugin = definePlugin<
       runtimeStore.dispose()
     })
 
-    // Confirm startup with native.ota@1 immediately so newly applied OTA bundles commit before appReadyTimeoutMs.
+    // Confirm startup with native.ota@1 after the first screen has painted two frames
+    // so OTA commits never block initial bundle evaluation and shell mount.
     if (ctx.native.isNative) {
-      service.notifyAppReady().catch(() => {})
+      const notifyReady = () => {
+        if (!disposed) void service.notifyAppReady().catch(() => {})
+      }
+      if (typeof requestAnimationFrame === "function") {
+        readyRaf1 = requestAnimationFrame(() => {
+          readyRaf2 = requestAnimationFrame(notifyReady)
+        })
+      } else {
+        readyTimer = setTimeout(notifyReady, 0)
+      }
     }
 
     const onPreferencesHydrated = () => {

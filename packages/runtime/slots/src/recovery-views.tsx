@@ -3,16 +3,21 @@ import type { PluginI18nRegistryService, PluginLocale } from "@orahako/sdk"
 
 export interface KernelRecoveryProps {
   readonly title?: string
+  /** Raw technical error folded into the collapsible details section. */
   readonly message?: string
   readonly reloadLabel?: string
+  readonly safeModeLabel?: string
   readonly onReload?: () => void
+  readonly onEnterSafeMode?: () => void
 }
 
 export function KernelRecovery({
   title = "应用界面未能加载",
-  message = "没有可用的应用 Shell。请重新加载，或清除站点数据后重试。",
+  message,
   reloadLabel = "重新加载",
+  safeModeLabel = "以安全模式启动",
   onReload,
+  onEnterSafeMode,
 }: KernelRecoveryProps): ReactNode {
   const handleReload = () => {
     if (onReload) {
@@ -31,14 +36,36 @@ export function KernelRecovery({
     >
       <div className="w-full max-w-md space-y-4 text-center">
         <h1 className="text-lg font-semibold">{title}</h1>
-        <p className="text-sm text-muted-foreground">{message}</p>
-        <button
-          type="button"
-          className="rounded-md border border-border px-4 py-2 text-sm"
-          onClick={handleReload}
-        >
-          {reloadLabel}
-        </button>
+        <p className="text-sm text-muted-foreground">
+          请尝试重新加载应用。若问题反复出现，可进入安全模式暂时跳过外部插件后排查。
+        </p>
+        {message ? (
+          <details className="rounded-md bg-muted/60 px-3 py-2 text-left text-xs text-muted-foreground">
+            <summary className="cursor-pointer font-medium select-none">技术详情</summary>
+            <pre className="mt-2 overflow-x-auto font-mono break-words whitespace-pre-wrap">
+              {message}
+            </pre>
+          </details>
+        ) : null}
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          <button
+            type="button"
+            className="rounded-md border border-border px-4 py-2 text-sm"
+            onClick={handleReload}
+          >
+            {reloadLabel}
+          </button>
+          {onEnterSafeMode ? (
+            <button
+              type="button"
+              data-kernel-safe-mode=""
+              className="rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground"
+              onClick={onEnterSafeMode}
+            >
+              {safeModeLabel}
+            </button>
+          ) : null}
+        </div>
       </div>
     </main>
   )

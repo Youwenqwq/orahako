@@ -5,6 +5,7 @@ import { KernelRecovery, OrahakoApp } from "@orahako/runtime-slots"
 import { useCallback, useEffect, useRef, useState } from "react"
 
 import { BootSplash } from "./boot-splash"
+import { armSafeModeAndReload } from "./safe-mode"
 
 const SLOW_BOOT_THRESHOLD_MS = 5000
 
@@ -149,23 +150,12 @@ export function AppComposition() {
   }, [])
 
   const handleEnterSafeMode = useCallback(() => {
-    void (async () => {
-      try {
-        const [{ requestSafeModeBoot }, { defaultCompositionSource }] = await Promise.all([
-          import("@orahako/kernel"),
-          import("./source"),
-        ])
-        requestSafeModeBoot(appBuildRef.current ?? defaultCompositionSource.appBuild)
-      } catch {
-        // Reload anyway if dynamic import fails.
-      }
-      if (typeof window !== "undefined") {
-        window.location.reload()
-      }
-    })()
+    armSafeModeAndReload(appBuildRef.current)
   }, [])
 
-  if (error !== undefined) return <KernelRecovery message={error} />
+  if (error !== undefined) {
+    return <KernelRecovery message={error} onEnterSafeMode={handleEnterSafeMode} />
+  }
   // Keep BootSplash in the exact same tree position before and after `host`
   // resolves so React never remounts it or restarts its compositor animations.
   return (

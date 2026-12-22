@@ -71,6 +71,7 @@ import {
   formatIncompatibilityReason,
   InstallConfirmDialog,
   renderPluginAppearanceAction,
+  useConfirmationDialog,
   WithdrawnNotice,
 } from "./shared"
 import type { PLUGIN_DETAIL_PAGE_CHILDREN } from "./slots-declare"
@@ -81,7 +82,7 @@ export interface PluginDetailPageInject {
   readonly enablePlugin: (id: string) => Promise<void>
   readonly disablePlugin: (id: string) => void
   readonly isProtected: (id: string) => boolean
-  readonly runAction: (id: string, task: () => Promise<unknown>) => Promise<void>
+  readonly runAction: (id: string, task: () => Promise<unknown>) => Promise<boolean>
   readonly uninstallPlugin: (id: string) => Promise<void>
   readonly installFromUrl: (
     url: string,
@@ -169,7 +170,7 @@ export interface PluginDetailContentProps {
   readonly enablePlugin: (id: string) => Promise<void>
   readonly disablePlugin: (id: string) => void
   readonly isProtected: (id: string) => boolean
-  readonly runAction: (id: string, task: () => Promise<unknown>) => Promise<void>
+  readonly runAction: (id: string, task: () => Promise<unknown>) => Promise<boolean>
   readonly uninstallPlugin: (id: string) => Promise<void>
   readonly installFromUrl: (
     url: string,
@@ -244,6 +245,9 @@ export function PluginDetailContent(props: PluginDetailContentProps) {
   const [expandedVersionsFor, setExpandedVersionsFor] = useState<string | null>(null)
   const [expandedReadmeFor, setExpandedReadmeFor] = useState<string | null>(null)
   const [readmeOverflowed, setReadmeOverflowed] = useState(false)
+  const { confirm: confirmWithDialog, dialog: confirmationDialog } = useConfirmationDialog(t)
+  const confirmPrompt = (message: string): Promise<boolean> =>
+    confirmUninstall ? Promise.resolve(confirmUninstall(message)) : confirmWithDialog(message)
   const readmeContentRef = useRef<HTMLDivElement | null>(null)
   const versionsExpanded = expandedVersionsFor === pluginId
   const readmeExpanded = expandedReadmeFor === pluginId
@@ -402,13 +406,16 @@ export function PluginDetailContent(props: PluginDetailContentProps) {
   const displayFormFactors = installedManifest?.formFactors ?? latestRelease?.formFactors
   const exclusive = exclusiveFormFactor(displayFormFactors)
 
-  const askConfirmFormFactor = (name: string, formFactors?: readonly PluginFormFactor[]): boolean =>
+  const askConfirmFormFactor = (
+    name: string,
+    formFactors?: readonly PluginFormFactor[]
+  ): Promise<boolean> =>
     confirmExclusiveFormFactor({
       name,
       formFactors,
       currentFormFactor,
       t,
-      confirmPrompt: confirmUninstall,
+      confirmPrompt,
     })
 
   async function executeInstall(
@@ -443,7 +450,7 @@ export function PluginDetailContent(props: PluginDetailContentProps) {
     mode: "install" | "update" | "switch"
   ): Promise<void> {
     if (plugin.withdrawn) return
-    if (!askConfirmFormFactor(plugin.name, release.formFactors)) return
+    if (!(await askConfirmFormFactor(plugin.name, release.formFactors))) return
     const hasDeclaredHosts = Boolean(release.hosts && release.hosts.length > 0)
     const hasMissingNativeCapabilities = (release.nativeCapabilities ?? []).some(
       (capability) => !nativeCapabilities.includes(capability)
@@ -470,18 +477,14 @@ export function PluginDetailContent(props: PluginDetailContentProps) {
 
   async function handleUninstall(): Promise<void> {
     if (!installedManifest) return
-    const promptText = t("uninstallConfirm", { name: displayName })
-    const accepted = confirmUninstall
-      ? confirmUninstall(promptText)
-      : typeof window !== "undefined" && typeof window.confirm === "function"
-        ? window.confirm(promptText)
-        : true
+    const accepted = await confirmPrompt(t("uninstallConfirm", { name: displayName }))
     if (!accepted) return
-    await runAction(installedManifest.id, () => uninstallPlugin(installedManifest.id))
+    const succeeded = await runAction(installedManifest.id, () =>
+      uninstallPlugin(installedManifest.id)
+    )
+    if (!succeeded) return
     onUninstalled?.(installedManifest.id)
-    if (!marketPlugin) {
-      navigateBack()
-    }
+    navigateBack()
   }
 
   if (!pluginId || (!installedManifest && !marketPlugin)) {
@@ -1150,6 +1153,7 @@ export function PluginDetailContent(props: PluginDetailContentProps) {
         onCancel={() => setPendingRelease(null)}
         onConfirm={() => void confirmPendingRelease()}
       />
+      {confirmationDialog}
     </div>
   )
 }
@@ -1201,6 +1205,7 @@ export const PluginDetailPage: SlotComponent<PluginDetailPageProps> = (props) =>
   const isMobile = useIsMobile()
   const currentFormFactor: PluginFormFactor = isMobile ? "mobile" : "desktop"
   const locked = busyId !== null || installing.length > 0
+  const { confirm: confirmWithDialog, dialog: appearanceConfirmDialog } = useConfirmationDialog(t)
 
   const pluginId = location.params.id?.trim() ?? ""
   const marketEnabled = preference.marketEnabled ?? false
@@ -1228,7 +1233,8 @@ export const PluginDetailPage: SlotComponent<PluginDetailPageProps> = (props) =>
             activeThemeId,
             locked,
             currentFormFactor,
-            confirmPrompt: confirmUninstall,
+            confirmPrompt: (message) =>
+              confirmUninstall ? confirmUninstall(message) : confirmWithDialog(message),
             setActiveShell,
             setActiveTheme,
             openThemeSettings,
@@ -1241,37 +1247,40 @@ export const PluginDetailPage: SlotComponent<PluginDetailPageProps> = (props) =>
     : undefined
 
   return (
-    <PluginDetailContent
-      key={marketUrl}
-      enableMarket={!marketEnabled && marketSource ? props.enableMarket : undefined}
-      launchPlugin={props.launchAction(location)}
-      pluginId={pluginId}
-      marketUrl={marketUrl}
-      t={t}
-      locale={locale}
-      states={states}
-      packages={packages}
-      installing={installing}
-      busyId={busyId}
-      appVersion={getAppVersion()}
-      platform={getPlatform()}
-      nativeCapabilities={getNativeCapabilities()}
-      environment={environment}
-      hasService={hasService}
-      loadErrors={getLoadErrors()}
-      enablePlugin={enablePlugin}
-      disablePlugin={disablePlugin}
-      isProtected={isProtected}
-      runAction={runAction}
-      uninstallPlugin={uninstallPlugin}
-      installFromUrl={installFromUrl}
-      confirmUninstall={confirmUninstall}
-      renderAppearanceAction={renderAppearanceAction}
-      onInstalled={markSessionInstalled}
-      onUninstalled={clearSessionInstalled}
-      openPluginDetail={openPluginDetail}
-      navigateBack={navigateBack}
-      renderDetailFooter={(owner) => renderSlot("plugins.detail.footer", owner)}
-    />
+    <>
+      {appearanceConfirmDialog}
+      <PluginDetailContent
+        key={marketUrl}
+        enableMarket={!marketEnabled && marketSource ? props.enableMarket : undefined}
+        launchPlugin={props.launchAction(location)}
+        pluginId={pluginId}
+        marketUrl={marketUrl}
+        t={t}
+        locale={locale}
+        states={states}
+        packages={packages}
+        installing={installing}
+        busyId={busyId}
+        appVersion={getAppVersion()}
+        platform={getPlatform()}
+        nativeCapabilities={getNativeCapabilities()}
+        environment={environment}
+        hasService={hasService}
+        loadErrors={getLoadErrors()}
+        enablePlugin={enablePlugin}
+        disablePlugin={disablePlugin}
+        isProtected={isProtected}
+        runAction={runAction}
+        uninstallPlugin={uninstallPlugin}
+        installFromUrl={installFromUrl}
+        confirmUninstall={confirmUninstall}
+        renderAppearanceAction={renderAppearanceAction}
+        onInstalled={markSessionInstalled}
+        onUninstalled={clearSessionInstalled}
+        openPluginDetail={openPluginDetail}
+        navigateBack={navigateBack}
+        renderDetailFooter={(owner) => renderSlot("plugins.detail.footer", owner)}
+      />
+    </>
   )
 }

@@ -19,6 +19,7 @@ import type { UpdaterRuntimeStore } from "./store"
 
 type DialogPhase =
   "idle" | "downloading" | "downloaded" | "installing" | "opening" | "saving" | "error"
+type FailedAction = "download" | "install" | "restart" | "save" | "open"
 
 export interface UpdaterOverlayInject {
   readonly updater: PluginUpdateService
@@ -40,6 +41,7 @@ export const UpdaterOverlay: SlotComponent<UpdaterOverlayProps> = (props) => {
   const [phase, setPhase] = useState<DialogPhase>("idle")
   const [progress, setProgress] = useState(0)
   const [errorMsg, setErrorMsg] = useState("")
+  const [failedAction, setFailedAction] = useState<FailedAction>("download")
   const [packageSaved, setPackageSaved] = useState(false)
   const [deliveryNotice, setDeliveryNotice] = useState("")
 
@@ -76,6 +78,7 @@ export const UpdaterOverlay: SlotComponent<UpdaterOverlayProps> = (props) => {
       }
       setPhase("downloaded")
     } catch {
+      setFailedAction("download")
       setErrorMsg(t("errorDownload"))
       setPhase("error")
     }
@@ -85,6 +88,7 @@ export const UpdaterOverlay: SlotComponent<UpdaterOverlayProps> = (props) => {
     try {
       await updater.applyAndRestart()
     } catch {
+      setFailedAction("restart")
       setErrorMsg(t("errorUnknown"))
       setPhase("error")
     }
@@ -96,6 +100,7 @@ export const UpdaterOverlay: SlotComponent<UpdaterOverlayProps> = (props) => {
       await updater.deliverNativePackage("install")
       handleClose()
     } catch {
+      setFailedAction("install")
       setErrorMsg(t("errorUnknown"))
       setPhase("error")
     }
@@ -120,6 +125,7 @@ export const UpdaterOverlay: SlotComponent<UpdaterOverlayProps> = (props) => {
           setPhase("downloaded")
           return
         }
+        setFailedAction(action)
         setErrorMsg(t("errorUnknown"))
         setPhase("error")
       }
@@ -127,24 +133,47 @@ export const UpdaterOverlay: SlotComponent<UpdaterOverlayProps> = (props) => {
     [handleClose, t, updater]
   )
 
+  const retryFailedAction = useCallback(() => {
+    switch (failedAction) {
+      case "install":
+        return handleInstall()
+      case "restart":
+        return handleRestart()
+      case "save":
+        return handleHarmonyDelivery("save")
+      case "open":
+        return handleHarmonyDelivery("open")
+      default:
+        return handleDownload()
+    }
+  }, [failedAction, handleDownload, handleHarmonyDelivery, handleInstall, handleRestart])
+
   const title =
     canDownloadNative || isShellFallback
       ? t("apkNewVersionTitle", { version: updateInfo?.version ?? "" })
       : t("newVersionTitle", { version: updateInfo?.version ?? "" })
 
   const primaryLabel =
-    phase === "downloaded"
-      ? canDownloadNative
-        ? t("install")
-        : t("restartNow")
-      : phase === "installing"
-        ? t("installing")
-        : canDownloadNative
-          ? t("apkDownload")
-          : t("download")
+    phase === "error"
+      ? t("retry")
+      : phase === "downloaded"
+        ? canDownloadNative
+          ? t("install")
+          : t("restartNow")
+        : phase === "installing"
+          ? t("installing")
+          : canDownloadNative
+            ? t("apkDownload")
+            : t("download")
 
   const primaryAction =
-    phase === "downloaded" ? (canDownloadNative ? handleInstall : handleRestart) : handleDownload
+    phase === "error"
+      ? retryFailedAction
+      : phase === "downloaded"
+        ? canDownloadNative
+          ? handleInstall
+          : handleRestart
+        : handleDownload
 
   return (
     <Dialog

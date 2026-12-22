@@ -8,7 +8,7 @@ import {
   Server,
   ShieldAlert,
 } from "lucide-react"
-import { useState, type ReactNode } from "react"
+import { useCallback, useRef, useState, type ReactNode } from "react"
 import type {
   MarketplacePlugin,
   MarketplacePluginWithdrawn,
@@ -59,13 +59,13 @@ export function exclusiveFormFactor(
   return formFactors[0]
 }
 
-export function confirmExclusiveFormFactor(options: {
+export async function confirmExclusiveFormFactor(options: {
   readonly name: string
   readonly formFactors?: readonly PluginFormFactor[]
   readonly currentFormFactor: PluginFormFactor
   readonly t: TranslateFn
-  readonly confirmPrompt?: (message: string) => boolean
-}): boolean {
+  readonly confirmPrompt?: (message: string) => boolean | Promise<boolean>
+}): Promise<boolean> {
   const { name, formFactors, currentFormFactor, t, confirmPrompt } = options
   const exclusive = exclusiveFormFactor(formFactors)
   if (!exclusive || exclusive === currentFormFactor) return true
@@ -73,11 +73,58 @@ export function confirmExclusiveFormFactor(options: {
     exclusive === "desktop" ? "formFactorConfirmDesktop" : "formFactorConfirmMobile",
     { name }
   )
-  if (confirmPrompt) return confirmPrompt(promptText)
-  if (typeof window !== "undefined" && typeof window.confirm === "function") {
-    return window.confirm(promptText)
-  }
+  if (confirmPrompt) return await confirmPrompt(promptText)
   return true
+}
+
+/** In-app Dialog replacement for window.confirm, resolved via a promise on confirm/cancel. */
+export function useConfirmationDialog(t: TranslateFn): {
+  readonly confirm: (message: string) => Promise<boolean>
+  readonly dialog: ReactNode
+} {
+  const [message, setMessage] = useState<string | null>(null)
+  const resolverRef = useRef<((accepted: boolean) => void) | null>(null)
+
+  const settle = useCallback((accepted: boolean) => {
+    const resolve = resolverRef.current
+    resolverRef.current = null
+    setMessage(null)
+    resolve?.(accepted)
+  }, [])
+
+  const confirm = useCallback((nextMessage: string): Promise<boolean> => {
+    const { promise, resolve } = Promise.withResolvers<boolean>()
+    resolverRef.current?.(false)
+    resolverRef.current = resolve
+    setMessage(nextMessage)
+    return promise
+  }, [])
+
+  const dialog = (
+    <Dialog
+      open={message !== null}
+      onOpenChange={(open) => {
+        if (!open) settle(false)
+      }}
+    >
+      <DialogContent className="sm:max-w-md" data-plugin-confirm-dialog="">
+        <DialogHeader>
+          <DialogTitle>{t("confirmDialogTitle")}</DialogTitle>
+          <DialogDescription className="whitespace-pre-wrap">{message}</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => settle(false)}>
+            {t("installDialogCancel")}
+          </Button>
+          <Button data-plugin-confirm-accept="" onClick={() => settle(true)}>
+            {t("confirmDialogConfirm")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+
+  return { confirm, dialog }
 }
 
 export interface AppearanceActionContext {
@@ -88,7 +135,7 @@ export interface AppearanceActionContext {
   readonly activeThemeId: string
   readonly locked: boolean
   readonly currentFormFactor: PluginFormFactor
-  readonly confirmPrompt?: (message: string) => boolean
+  readonly confirmPrompt?: (message: string) => boolean | Promise<boolean>
   readonly setActiveShell?: (shellId: string | undefined) => void
   readonly setActiveTheme?: (themeId: string | undefined) => void
   readonly openThemeSettings?: () => void
@@ -137,16 +184,16 @@ export function renderPluginAppearanceAction(
         variant={isCurrent ? "secondary" : "outline"}
         disabled={isCurrent || locked}
         data-plugin-apply-shell={qualified}
-        onClick={() => {
+        onClick={async () => {
           if (
             !isDefault &&
-            !confirmExclusiveFormFactor({
+            !(await confirmExclusiveFormFactor({
               name: pluginName,
               formFactors,
               currentFormFactor,
               t,
               confirmPrompt,
-            })
+            }))
           ) {
             return
           }
