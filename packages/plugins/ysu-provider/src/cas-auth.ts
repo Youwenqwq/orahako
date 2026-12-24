@@ -26,7 +26,6 @@ import {
   type CASProtocol,
   type MFAChallenge,
 } from "./protocol/cas"
-import { checkRateLimit, recordLoginAttempt } from "./rate-limit"
 
 export type { LoginStep1Result, MFAChallenge, QrMfaContext }
 
@@ -37,10 +36,11 @@ export interface CasAuthApi {
   prepareLogin(): Promise<void>
   resetLoginSession(): Promise<void>
   checkCaptchaNeeded(username: string): Promise<boolean>
-  loginStep1(
-    credential: { username: string; password: string; captcha?: string },
-    skipRateLimit?: boolean
-  ): Promise<LoginStep1Result>
+  loginStep1(credential: {
+    username: string
+    password: string
+    captcha?: string
+  }): Promise<LoginStep1Result>
   requestMFACode(username: string, method: string): Promise<MFAChallenge>
   submitMFACode(challenge: MFAChallenge, code: string): Promise<string>
   discoverMFAMethods(signal?: AbortSignal): Promise<readonly MfaMethodDescriptor[]>
@@ -126,24 +126,11 @@ export function createCasAuth(ctx: YSUContext, cas: CASProtocol): CasAuthApi {
     }
   }
 
-  async function loginStep1(
-    credential: { username: string; password: string; captcha?: string },
-    skipRateLimit = false
-  ): Promise<LoginStep1Result> {
-    if (!skipRateLimit) {
-      const limit = await checkRateLimit(ctx.storage.local)
-      if (!limit.allowed) {
-        throw new ProviderError(
-          ProviderErrorCode.RATE_LIMITED,
-          `Rate limited: retry after ${Math.ceil(limit.retryAfterMs / 1000)}s`,
-          undefined,
-          429,
-          { retryAfterMs: limit.retryAfterMs, reason: limit.reason }
-        )
-      }
-      await recordLoginAttempt(ctx.storage.local)
-    }
-
+  async function loginStep1(credential: {
+    username: string
+    password: string
+    captcha?: string
+  }): Promise<LoginStep1Result> {
     try {
       const result = await cas.loginStep1(credential.username, credential.password, {
         captcha: credential.captcha,

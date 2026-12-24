@@ -344,6 +344,11 @@ function isCaptchaError(error: unknown): boolean {
   return false
 }
 
+function isProtocolError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false
+  return "code" in error && error.code === "BACKEND_PROTOCOL_ERROR"
+}
+
 function resolveCaptchaDisplayUrl(rawUrl: string | null): string | null {
   if (!rawUrl) return null
   if (rawUrl.startsWith("data:") || rawUrl.startsWith("blob:")) return rawUrl
@@ -1026,6 +1031,8 @@ export const LoginPage: SlotComponent<LoginPageProps> = (props) => {
             }
           )
           setCountdown(Math.ceil(limit.retryAfterMs / 1000))
+        } else if (isProtocolError(err)) {
+          toast.error(t("login.errorProtocolMismatch"))
         } else {
           const message = err instanceof Error ? err.message : ""
           toast.error(message || t("login.errorLoginFailed"))

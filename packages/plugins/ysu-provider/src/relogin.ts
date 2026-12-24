@@ -88,10 +88,10 @@ export function createRelogin(
             if (await probeAuth.checkCaptchaNeeded(remembered.username)) return false
             if (!isActive()) return false
 
-            const step1 = await probeAuth.loginStep1(
-              { username: remembered.username, password: remembered.password },
-              true
-            )
+            const step1 = await probeAuth.loginStep1({
+              username: remembered.username,
+              password: remembered.password,
+            })
             if (!isActive()) return false
 
             if (step1.authenticated) {

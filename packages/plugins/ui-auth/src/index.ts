@@ -384,6 +384,16 @@ export const authUiPlugin = definePlugin({
           )
           return
         }
+        if (
+          typeof error === "object" &&
+          error !== null &&
+          "code" in error &&
+          error.code === "RATE_LIMITED"
+        ) {
+          session.setSessionExpired(true)
+          if (error instanceof Error && error.message) toast.error(error.message)
+          return
+        }
         if (!isInvalidCredentialError(error)) {
           session.setSessionExpired(true)
           return

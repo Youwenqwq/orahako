@@ -41,7 +41,7 @@ describe("CAS auth wrapper", () => {
     )
   })
 
-  it("enforces loginStep1 rate limiting unless skipRateLimit is true", async () => {
+  it("allows consecutive loginStep1 attempts without local rate limiting", async () => {
     const fetchWithJar = vi.fn(async (_jar, req) => {
       if (req.url.includes("/authserver/index.do")) {
         return textResponse("https://cer.ysu.edu.cn/authserver/index.do", "", 302, {
@@ -56,16 +56,42 @@ describe("CAS auth wrapper", () => {
     await expect(auth.loginStep1({ username: "u1", password: "p1" })).resolves.toMatchObject({
       authenticated: true,
     })
-
-    // Immediate second attempt within 60s hits interval limit
-    await expect(auth.loginStep1({ username: "u1", password: "p1" })).rejects.toMatchObject({
-      code: ProviderErrorCode.RATE_LIMITED,
-      status: 429,
-    })
-
-    // skipRateLimit bypasses rate limiter
-    await expect(auth.loginStep1({ username: "u1", password: "p1" }, true)).resolves.toMatchObject({
+    await expect(auth.loginStep1({ username: "u1", password: "p1" })).resolves.toMatchObject({
       authenticated: true,
+    })
+  })
+
+  it("maps unrecognized login page failures without server error text to BACKEND_PROTOCOL_ERROR", async () => {
+    const loginHtml = `
+      <html><body>
+        <form id="pwdFromId">
+          <input name="execution" value="e1s1" />
+          <input id="pwdEncryptSalt" value="1234567890abcdef" />
+        </form>
+      </body></html>
+    `
+    const fetchWithJar = vi.fn(async (_jar, req) => {
+      if (req.url.includes("/authserver/index.do")) {
+        return textResponse("https://cer.ysu.edu.cn/authserver/login", loginHtml)
+      }
+      if (req.url.includes("/authserver/login") && req.method === "GET") {
+        return textResponse("https://cer.ysu.edu.cn/authserver/login", loginHtml)
+      }
+      if (req.url.includes("/authserver/login") && req.method === "POST") {
+        return textResponse(
+          "https://cer.ysu.edu.cn/authserver/login",
+          "<html><body><div>unexpected page structure</div></body></html>"
+        )
+      }
+      throw new Error(`Unexpected request: ${req.url}`)
+    })
+    const { ctx } = createTestContext({ fetchWithJar })
+    const auth = createCasAuth(ctx, createCAS(ctx))
+
+    await auth.prepareLogin()
+    await expect(auth.loginStep1({ username: "u1", password: "p1" })).rejects.toMatchObject({
+      code: ProviderErrorCode.BACKEND_PROTOCOL_ERROR,
+      status: 500,
     })
   })
 

@@ -67,6 +67,8 @@ export const authFlowDictionary = defineDictionary({
       errorCaptchaRequired: "请输入验证码",
       errorMfaVerifyFailed: "MFA 验证失败",
       errorProviderUnavailable: "当前选择的学校暂无可用登录服务",
+      errorProtocolMismatch:
+        "登录流程出现未识别的异常，可能是学校认证系统已调整或当前版本尚未适配。请先检查更新或稍后再试，避免反复尝试触发账号保护",
       errorRateLimitInterval: "登录过于频繁，请 {seconds} 秒后再试",
       errorRateLimitWindow: "登录次数已达上限，请 {minutes}:{seconds} 后再试",
       retryAfter: "{seconds} 秒后可重试",
@@ -128,6 +130,8 @@ export const authFlowDictionary = defineDictionary({
       errorCaptchaRequired: "Please enter the captcha",
       errorMfaVerifyFailed: "MFA verification failed",
       errorProviderUnavailable: "No login provider is available for the selected school",
+      errorProtocolMismatch:
+        "Unrecognized login response. Your school's sign-in system may have changed or this version may need an update. Check for updates or try again later to avoid triggering account protection",
       errorRateLimitInterval: "Too many login attempts. Please try again in {seconds}s",
       errorRateLimitWindow: "Login limit reached. Please try again in {minutes}:{seconds}",
       retryAfter: "Retry in {seconds}s",

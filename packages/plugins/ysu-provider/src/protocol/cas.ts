@@ -1090,7 +1090,7 @@ export function createCAS(ctx: YSUContext): CASProtocol {
           }
           throw new LoginFailedError(error)
         }
-        throw new LoginFailedError("登录失败(服务器未返回具体错误信息)")
+        throw new CASProtocolError("登录失败(服务器未返回具体错误信息)")
       }
 
       throw new CASProtocolError(`unrecognized redirect chain after first-factor: ${follow.url}`)
@@ -1117,7 +1117,7 @@ export function createCAS(ctx: YSUContext): CASProtocol {
         }
         throw new LoginFailedError(error)
       }
-      throw new LoginFailedError("first-factor authentication failed (no error message extracted)")
+      throw new CASProtocolError("first-factor authentication failed (no error message extracted)")
     }
 
     const body = await resp.text()

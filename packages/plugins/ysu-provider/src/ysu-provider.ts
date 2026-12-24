@@ -268,14 +268,11 @@ export function createYsuSchoolProvider(source: YSUContextSource): YsuSchoolProv
       return runtime.auth.checkCaptchaNeeded(username)
     },
     async loginStep1(input: LoginStep1Input): Promise<LoginStep1Result> {
-      return runtime.auth.loginStep1(
-        {
-          username: input.username,
-          password: input.password,
-          captcha: input.captcha,
-        },
-        input.skipRateLimit ?? false
-      )
+      return runtime.auth.loginStep1({
+        username: input.username,
+        password: input.password,
+        captcha: input.captcha,
+      })
     },
     async login(credential: Credential): Promise<void> {
       await authSlice.prepareLogin()

@@ -1883,4 +1883,59 @@ describe("provider-declared login UI, captcha lifecycle, and rate limiting", () 
     expect(loginStep1.mock.calls[1]![0]).toMatchObject({ skipRateLimit: false })
     expect(dom.container.textContent).not.toContain("秒后可重试")
   })
+
+  it("shows server message directly for upstream RATE_LIMITED without retryAfterMs", async ({
+    onTestFinished,
+  }) => {
+    const loginStep1 = vi
+      .fn()
+      .mockRejectedValue(
+        new ProviderError(
+          ProviderErrorCode.RATE_LIMITED,
+          "IP 被认证网关冻结,请稍后再试或联系管理员",
+          undefined,
+          429
+        )
+      )
+    const dom = mountMiniDom()
+    const env = setupAuthRuntime({ initialHref: "/?route=login", auth: { loginStep1 } })
+    onTestFinished(() => env.runtime.dispose())
+    onTestFinished(dom.unmount)
+
+    await renderLoginPage(dom, env.runtime)
+    await fillLoginCredentials(dom, "user", "pass")
+    await submitLogin(dom)
+    await vi.waitFor(() =>
+      expect(toastMocks.error).toHaveBeenCalledWith("IP 被认证网关冻结,请稍后再试或联系管理员")
+    )
+    expect(dom.container.textContent).not.toContain("秒后可重试")
+  })
+
+  it("shows a friendly protocol mismatch notice without locking submit on BACKEND_PROTOCOL_ERROR", async ({
+    onTestFinished,
+  }) => {
+    const loginStep1 = vi
+      .fn()
+      .mockRejectedValue(
+        new ProviderError(
+          ProviderErrorCode.BACKEND_PROTOCOL_ERROR,
+          "login page missing 'execution' field",
+          undefined,
+          500
+        )
+      )
+    const dom = mountMiniDom()
+    const env = setupAuthRuntime({ initialHref: "/?route=login", auth: { loginStep1 } })
+    onTestFinished(() => env.runtime.dispose())
+    onTestFinished(dom.unmount)
+
+    await renderLoginPage(dom, env.runtime)
+    await fillLoginCredentials(dom, "user", "pass")
+    await submitLogin(dom)
+    await vi.waitFor(() => expect(toastMocks.error).toHaveBeenCalled())
+    const message = String(toastMocks.error.mock.calls[0]?.[0] ?? "")
+    expect(message).toContain("未识别的异常")
+    expect(message).toContain("检查更新")
+    expect(dom.container.textContent).not.toContain("秒后可重试")
+  })
 })

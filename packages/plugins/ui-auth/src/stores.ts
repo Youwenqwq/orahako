@@ -31,14 +31,17 @@ export function getProviderRateLimitDetails(error: unknown): RateLimitDetails | 
   if (typeof error !== "object" || error === null) return null
   if (!("code" in error) || error.code !== "RATE_LIMITED") return null
   const details = "details" in error ? error.details : undefined
-  if (typeof details !== "object" || details === null) return { retryAfterMs: 0 }
+  if (typeof details !== "object" || details === null) return null
+  if (
+    !("retryAfterMs" in details) ||
+    typeof details.retryAfterMs !== "number" ||
+    !Number.isFinite(details.retryAfterMs) ||
+    details.retryAfterMs <= 0
+  ) {
+    return null
+  }
 
-  const retryAfterMs =
-    "retryAfterMs" in details &&
-    typeof details.retryAfterMs === "number" &&
-    Number.isFinite(details.retryAfterMs)
-      ? Math.max(0, details.retryAfterMs)
-      : 0
+  const retryAfterMs = details.retryAfterMs
   const reason =
     "reason" in details && (details.reason === "interval" || details.reason === "window")
       ? details.reason
