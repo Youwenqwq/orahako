@@ -690,7 +690,7 @@ export const FreeRoomsPage: SlotComponent<FreeRoomsPageProps> = (props) => {
                       max={maxSection}
                       value={activeSlot.startSection}
                       aria-label={t("startSection")}
-                      className="h-7 w-14 rounded-lg px-2 text-center text-xs"
+                      className="h-7 w-14 rounded-lg px-2 text-center text-base md:text-xs"
                       onChange={(event) => {
                         const next = Number.parseInt(event.target.value, 10)
                         if (!Number.isNaN(next)) {
@@ -709,7 +709,7 @@ export const FreeRoomsPage: SlotComponent<FreeRoomsPageProps> = (props) => {
                       max={maxSection}
                       value={activeSlot.endSection}
                       aria-label={t("endSection")}
-                      className="h-7 w-14 rounded-lg px-2 text-center text-xs"
+                      className="h-7 w-14 rounded-lg px-2 text-center text-base md:text-xs"
                       onChange={(event) => {
                         const next = Number.parseInt(event.target.value, 10)
                         if (!Number.isNaN(next)) {
@@ -854,7 +854,7 @@ export const FreeRoomsPage: SlotComponent<FreeRoomsPageProps> = (props) => {
                       max={maxSection}
                       value={activeSlot.startSection}
                       aria-label={t("startSection")}
-                      className="h-7 w-14 px-2 text-center text-xs"
+                      className="h-7 w-14 px-2 text-center text-base md:text-xs"
                       onChange={(event) => {
                         const next = Number.parseInt(event.target.value, 10)
                         if (!Number.isNaN(next)) {
@@ -873,7 +873,7 @@ export const FreeRoomsPage: SlotComponent<FreeRoomsPageProps> = (props) => {
                       max={maxSection}
                       value={activeSlot.endSection}
                       aria-label={t("endSection")}
-                      className="h-7 w-14 px-2 text-center text-xs"
+                      className="h-7 w-14 px-2 text-center text-base md:text-xs"
                       onChange={(event) => {
                         const next = Number.parseInt(event.target.value, 10)
                         if (!Number.isNaN(next)) {
@@ -1017,7 +1017,7 @@ export const FreeRoomsPage: SlotComponent<FreeRoomsPageProps> = (props) => {
                 value={keyword}
                 onChange={(event) => actions.setKeyword(event.target.value)}
                 placeholder={t("roomKeywordPlaceholder")}
-                className="h-9 rounded-xl bg-card pl-8 text-xs"
+                className="h-9 rounded-xl bg-card pl-8 text-base md:text-xs"
               />
             </div>
             {floors.length > 1 && (

@@ -459,7 +459,7 @@ export const UpdaterAboutSection: SlotComponent<UpdaterAboutSectionProps> = (pro
                       placeholder={t("mirrorPlaceholder")}
                       value={dialogCustomValue}
                       onChange={(e) => setDialogCustomValue(e.target.value)}
-                      className="text-xs"
+                      className="text-base md:text-xs"
                     />
                   )}
                   <Separator />

@@ -527,7 +527,7 @@ export const SchoolSchedulePage: SlotComponent<SchoolSchedulePageProps> = (props
                           value={classKeyword}
                           onChange={(event) => actions.setClassKeyword(event.target.value)}
                           placeholder={t("classKeywordPlaceholder")}
-                          className="h-9 pl-8 text-xs"
+                          className="h-9 pl-8 text-base md:text-xs"
                         />
                       </div>
                       <Badge variant="secondary" className="shrink-0 rounded-full text-xs">
@@ -586,7 +586,7 @@ export const SchoolSchedulePage: SlotComponent<SchoolSchedulePageProps> = (props
                             value={classKeyword}
                             onChange={(event) => actions.setClassKeyword(event.target.value)}
                             placeholder={t("classKeywordPlaceholder")}
-                            className="h-8 pl-8 text-xs"
+                            className="h-8 pl-8 text-base md:text-xs"
                           />
                         </div>
                         <Badge variant="secondary" className="text-xs">
@@ -711,7 +711,7 @@ export const SchoolSchedulePage: SlotComponent<SchoolSchedulePageProps> = (props
                         value={roomNameInput}
                         onChange={(event) => actions.setRoomNameInput(event.target.value)}
                         placeholder={t("roomNamePlaceholder")}
-                        className="h-10 pl-9 text-sm"
+                        className="h-10 pl-9 text-base md:text-sm"
                         onKeyDown={(event) => {
                           if (event.key === "Enter") {
                             actions.submitRoomSearch()
