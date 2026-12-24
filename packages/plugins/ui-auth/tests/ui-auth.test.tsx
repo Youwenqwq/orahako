@@ -1938,4 +1938,47 @@ describe("provider-declared login UI, captcha lifecycle, and rate limiting", () 
     expect(message).toContain("检查更新")
     expect(dom.container.textContent).not.toContain("秒后可重试")
   })
+
+  it("suppresses SessionExpiredBanner while the initial startup auth check is still pending", async ({
+    onTestFinished,
+  }) => {
+    const authCheckGate = Promise.withResolvers<{ authenticated: boolean }>()
+    const dom = mountMiniDom()
+    const env = setupAuthRuntime({
+      initialHref: "/?route=overview",
+      auth: {
+        checkAuthStatus: vi.fn(() => authCheckGate.promise),
+      },
+    })
+    onTestFinished(() => env.runtime.dispose())
+    onTestFinished(dom.unmount)
+
+    const slots = env.runtime.context.get("slots") as PluginSlotRegistry
+    const i18n = env.runtime.context.get("i18n") as PluginI18nRegistryService
+    const session = env.runtime.context.get("session")!
+    slots.declare({ name: "shell.banner", kind: "list" })
+
+    session.setCredential({
+      schoolId: "demo",
+      credential: "valid-tgc",
+      username: "20260001",
+    })
+    await vi.waitFor(() =>
+      expect(env.runtime.context.get("provider")?.getSnapshot().status).toBe("ready")
+    )
+    // Simulate a transient expired flag while startup checkAuthStatus() is still in flight.
+    session.setSessionExpired(true)
+
+    const bannerEntry = slots.select("shell.banner")[0]!
+    await dom.render(<ContributionOutlet entry={bannerEntry} slots={slots} i18n={i18n} />)
+    expect(dom.container.textContent).not.toContain("登录已过期，请重新登录")
+
+    // Once startup check confirms the session is valid, banner stays hidden.
+    await act(async () => {
+      authCheckGate.resolve({ authenticated: true })
+      await Promise.resolve()
+    })
+    await vi.waitFor(() => expect(session.getSnapshot().sessionExpired).toBe(false))
+    expect(dom.container.textContent).not.toContain("登录已过期，请重新登录")
+  })
 })

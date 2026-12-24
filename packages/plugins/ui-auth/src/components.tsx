@@ -95,6 +95,7 @@ export const QueryActivityIndicators: SlotComponent<QueryActivityIndicatorsProps
 export interface SessionExpiredBannerInject {
   readonly hooks: {
     readonly session: ObservableSource<SessionSnapshot>
+    readonly startupCheckPending: ObservableSource<boolean>
   }
   readonly relogin: () => Promise<void>
 }
@@ -109,9 +110,10 @@ export type SessionExpiredBannerProps = DerivedComponentProps<
 
 export const SessionExpiredBanner: SlotComponent<SessionExpiredBannerProps> = (props) => {
   const session = props.useSession()
+  const startupCheckPending = props.useStartupCheckPending()
   const [loading, setLoading] = useState(false)
 
-  if (!session.isAuthenticated || !session.sessionExpired) return null
+  if (!session.isAuthenticated || !session.sessionExpired || startupCheckPending) return null
 
   async function handleRelogin() {
     if (loading) return

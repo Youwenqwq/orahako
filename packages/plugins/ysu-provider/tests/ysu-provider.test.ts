@@ -1071,6 +1071,49 @@ describe("YSU SchoolProvider lifecycle, concurrency, relogin, and session expiry
     expect(state.sessionExpired).toBe(true)
   })
 
+  it("initializes CAS session before acquiring a service ticket on a freshly created provider", async () => {
+    const authLogin = "https://cer.ysu.edu.cn/authserver/login"
+    const serviceUrl = "https://ehall.ysu.edu.cn/publicapp/sys/bcfw/mobile/busService/index.html"
+    let sawTgcCookie = false
+
+    const { ctx, state } = createTestContext({
+      initialState: {
+        activeSchoolId: "ysu",
+        username: "20230001",
+        credential: makeStoredCasJson(),
+        isAuthenticated: true,
+      },
+      fetchWithJar: async (jar, req) => {
+        if (req.url.startsWith(authLogin)) {
+          const cookies = await jar.getAllCookies()
+          sawTgcCookie = cookies.some((c) => c.name === "CASTGC" && Boolean(c.value))
+          if (!sawTgcCookie) {
+            return textResponse(req.url, "", 302, { location: authLogin })
+          }
+          return textResponse(req.url, "", 302, {
+            location: `${serviceUrl}?ticket=ST-bus-123`,
+          })
+        }
+        return emptyResponse(req.url)
+      },
+    })
+
+    const provider = createYsuSchoolProvider({
+      session: ctx.session,
+      http: ctx.http,
+      storage: ctx.storage,
+      native: ctx.native,
+      i18n: ctx.i18n,
+      query: ctx.query,
+      mfa: ctx.mfa,
+    })
+    // Deliberately do NOT call provider.initialize() first (mimics cold-start plugin call during rebuild).
+    const ticket = await provider.slices.cas!.acquireServiceTicket(serviceUrl)
+    expect(sawTgcCookie).toBe(true)
+    expect(ticket.ticket).toBe("ST-bus-123")
+    expect(state.sessionExpired).toBe(false)
+  })
+
   it("completes relogin() via SMS MFA when CAS redirects to reAuthPage", async () => {
     const mfaShow = vi.fn(async () => ({
       type: "code" as const,

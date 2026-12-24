@@ -10,6 +10,7 @@ import {
 } from "@orahako/academic-sdk"
 import type { PluginProfileService } from "@orahako/ui-profile"
 import {
+  createObservableSource,
   definePlugin,
   isNativeHost,
   isTablet,
@@ -187,6 +188,10 @@ export const authUiPlugin = definePlugin({
     query.registerPolicy("student-info", { ttl: LONG_TTL_MS, persist: true })
     const rememberStore = rememberedCredentialsStore.create(storage)
     const retryDelayMs = config.nativeRetryDelayMs ?? DEFAULT_NATIVE_RETRY_DELAY_MS
+    const initialSession = session.getSnapshot()
+    const startupCheckPending = createObservableSource(
+      initialSession.hasHydrated && initialSession.isAuthenticated
+    )
 
     const applyRememberedCredential = (
       schoolId: string,
@@ -269,8 +274,14 @@ export const authUiPlugin = definePlugin({
       const providerSnap = provider.getSnapshot()
       if (providerSnap.status === "ready") return
       const targetSchool = sessionSnap.activeSchoolId ?? providerSnap.schoolId
-      if (targetSchool && !providers.hasProvider(targetSchool)) return
-      if (!targetSchool && providers.listProviders().length === 0) return
+      if (targetSchool && !providers.hasProvider(targetSchool)) {
+        startupCheckPending.set(false)
+        return
+      }
+      if (!targetSchool && providers.listProviders().length === 0) {
+        startupCheckPending.set(false)
+        return
+      }
       void provider.initialize().catch(() => {})
     }
 
@@ -283,9 +294,13 @@ export const authUiPlugin = definePlugin({
       query.invalidate()
 
       const auth = getSlice(snapshot.provider, "auth")
-      if (!auth) return
+      if (!auth) {
+        startupCheckPending.set(false)
+        return
+      }
       const generation = snapshot.generation
       const targetProvider = snapshot.provider
+      startupCheckPending.set(true)
 
       const isStillCurrent = (): boolean =>
         !disposed &&
@@ -294,60 +309,66 @@ export const authUiPlugin = definePlugin({
         session.getSnapshot().isAuthenticated
 
       void (async () => {
-        const trySilentRecovery = async (): Promise<boolean> => {
-          try {
-            return await provider.relogin({ silent: true })
-          } catch {
-            return false
+        try {
+          const trySilentRecovery = async (): Promise<boolean> => {
+            try {
+              return await provider.relogin({ silent: true })
+            } catch {
+              return false
+            }
           }
-        }
 
-        let status = await auth.checkAuthStatus()
-        if (!status.authenticated && isNativeHost()) {
-          await new Promise<void>((resolve) => {
-            setTimeout(resolve, retryDelayMs)
-          })
+          let status = await auth.checkAuthStatus()
+          if (!status.authenticated && isNativeHost()) {
+            await new Promise<void>((resolve) => {
+              setTimeout(resolve, retryDelayMs)
+            })
+            if (!isStillCurrent()) return
+            status = await auth.checkAuthStatus()
+          }
           if (!isStillCurrent()) return
-          status = await auth.checkAuthStatus()
-        }
-        if (!isStillCurrent()) return
 
-        if (status.authenticated) {
-          session.setSessionExpired(false)
-          invokeWarmup(targetProvider, auth)
-        } else {
-          const recovered = await trySilentRecovery()
-          if (!isStillCurrent()) return
-          if (recovered) {
+          if (status.authenticated) {
             session.setSessionExpired(false)
             invokeWarmup(targetProvider, auth)
           } else {
-            session.setSessionExpired(true)
-            toast.error(t("session.expired"))
-          }
-        }
-      })().catch((err: unknown) => {
-        if (!isStillCurrent()) return
-        if (isAuthExpiredError(err)) {
-          void provider
-            .relogin({ silent: true })
-            .then((recovered) => {
-              if (!isStillCurrent()) return
-              if (recovered) {
-                session.setSessionExpired(false)
-                invokeWarmup(targetProvider, auth)
-              } else {
-                session.setSessionExpired(true)
-                toast.error(t("session.expired"))
-              }
-            })
-            .catch(() => {
-              if (!isStillCurrent()) return
+            const recovered = await trySilentRecovery()
+            if (!isStillCurrent()) return
+            if (recovered) {
+              session.setSessionExpired(false)
+              invokeWarmup(targetProvider, auth)
+            } else {
               session.setSessionExpired(true)
               toast.error(t("session.expired"))
-            })
+            }
+          }
+        } catch (err: unknown) {
+          if (!isStillCurrent()) return
+          if (isAuthExpiredError(err)) {
+            let recovered = false
+            try {
+              recovered = await provider.relogin({ silent: true })
+            } catch {
+              recovered = false
+            }
+            if (!isStillCurrent()) return
+            if (recovered) {
+              session.setSessionExpired(false)
+              invokeWarmup(targetProvider, auth)
+            } else {
+              session.setSessionExpired(true)
+              toast.error(t("session.expired"))
+            }
+          }
+        } finally {
+          if (
+            !disposed &&
+            (checkedReadyGeneration === generation || !session.getSnapshot().isAuthenticated)
+          ) {
+            startupCheckPending.set(false)
+          }
         }
-      })
+      })()
     }
 
     const performRelogin = async (): Promise<void> => {
@@ -424,7 +445,11 @@ export const authUiPlugin = definePlugin({
     })
 
     ctx.on("provider/changed", (snapshot) => {
-      if (disposed || snapshot.status !== "error" || !snapshot.error) return
+      if (disposed) return
+      if (snapshot.status === "error" || snapshot.status === "unavailable") {
+        startupCheckPending.set(false)
+      }
+      if (snapshot.status !== "error" || !snapshot.error) return
       if (!session.getSnapshot().isAuthenticated) return
       if (isAuthExpiredError(snapshot.error)) {
         session.setSessionExpired(true)
@@ -434,13 +459,17 @@ export const authUiPlugin = definePlugin({
 
     const unsubSession = session.state.subscribe(() => {
       if (disposed) return
-      if (!session.getSnapshot().isAuthenticated) {
+      const sessionSnap = session.getSnapshot()
+      if (!sessionSnap.isAuthenticated) {
         checkedReadyGeneration = -1
+        startupCheckPending.set(false)
+      } else if (sessionSnap.hasHydrated && checkedReadyGeneration === -1) {
+        startupCheckPending.set(true)
       }
       ensureProviderInitialized()
       reconcileLoginGate()
       const currentProvider = provider.getSnapshot()
-      if (currentProvider.status === "ready" && session.getSnapshot().isAuthenticated) {
+      if (currentProvider.status === "ready" && sessionSnap.isAuthenticated) {
         handleProviderReady(currentProvider)
       }
     })
@@ -518,6 +547,10 @@ export const authUiPlugin = definePlugin({
           inject: () => ({
             hooks: {
               session: session.state,
+              startupCheckPending: {
+                getSnapshot: startupCheckPending.getSnapshot,
+                subscribe: startupCheckPending.subscribe,
+              },
             },
             relogin: performRelogin,
           }),

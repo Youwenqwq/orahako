@@ -1,4 +1,5 @@
 import {
+  getSlice,
   hasSlice,
   isProviderError,
   ProviderError,
@@ -1326,7 +1327,23 @@ export class QueryRuntimeService implements QueryService, ScopedPluginService<Qu
         ) {
           record.failedSessionExpired = true
           record.failedFetch = true
-          this.session.setSessionExpired(true)
+          let shouldMarkGlobalExpired = true
+          if (!descriptor.slice) {
+            const authSlice = getSlice(activeProvider, "auth")
+            if (authSlice) {
+              const stillValid = await authSlice
+                .checkAuthStatus()
+                .then((status) => status.authenticated)
+                .catch(() => false)
+              if (this.disposed || record.fetchEpoch !== epoch) {
+                return record.fields.data
+              }
+              if (stillValid) shouldMarkGlobalExpired = false
+            }
+          }
+          if (shouldMarkGlobalExpired) {
+            this.session.setSessionExpired(true)
+          }
         }
 
         const currentPolicy = this.policy(descriptor.feature)

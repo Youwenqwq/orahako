@@ -1460,4 +1460,39 @@ describe("QueryRuntimeService & queryRuntimePlugin", () => {
     unsub()
     rig.query.dispose()
   })
+
+  it("does not mark global sessionExpired when a sliceless external query throws AUTH_SESSION_EXPIRED while primary auth is still valid", async () => {
+    const checkAuthStatus = vi.fn(async () => ({ authenticated: true }))
+    const providerWithAuth = makeProvider("demo", {
+      auth: {
+        login: vi.fn(),
+        logout: vi.fn(),
+        checkAuthStatus,
+      } as unknown as SchoolProvider["slices"]["auth"],
+    })
+    const rig = createQueryTestRig({
+      provider: providerWithAuth,
+      policies: { "external-ecard": { ttl: 60_000, persist: false } },
+    })
+
+    const source = rig.query.source<string>({
+      feature: "external-ecard",
+      fetcher: async () => {
+        throw new ProviderError(
+          ProviderErrorCode.AUTH_SESSION_EXPIRED,
+          "external subsystem expired",
+          undefined,
+          401
+        )
+      },
+    })
+
+    const unsub = source.subscribe(() => {})
+    await vi.waitFor(() => expect(source.getSnapshot().status).toBe("error"))
+    expect(checkAuthStatus).toHaveBeenCalledTimes(1)
+    expect(rig.sessionService.setSessionExpired).not.toHaveBeenCalled()
+
+    unsub()
+    rig.query.dispose()
+  })
 })

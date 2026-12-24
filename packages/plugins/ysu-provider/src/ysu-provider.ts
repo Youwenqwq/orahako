@@ -245,6 +245,39 @@ export function createYsuSchoolProvider(source: YSUContextSource): YsuSchoolProv
   let initializedCredential: string | null | undefined
   let pendingInit: { readonly generation: number; readonly promise: Promise<void> } | null = null
 
+  function ensureInitialized(): Promise<void> {
+    const currentCredential = runtime.ctx.session.getSnapshot().credential
+    if (initialized && initializedCredential === currentCredential) {
+      return Promise.resolve()
+    }
+    const generation = lifecycleGeneration
+    if (pendingInit?.generation === generation) {
+      return pendingInit.promise
+    }
+    const promise = runtime.ctx.transition
+      .withAuthTransition(async () => {
+        const latestCredential = runtime.ctx.session.getSnapshot().credential
+        if (
+          lifecycleGeneration !== generation ||
+          (initialized && initializedCredential === latestCredential)
+        ) {
+          return
+        }
+        await runtime.lifecycle.initializeSession()
+        if (lifecycleGeneration === generation) {
+          initialized = true
+          initializedCredential = latestCredential
+        }
+      })
+      .finally(() => {
+        if (pendingInit?.generation === generation) {
+          pendingInit = null
+        }
+      })
+    pendingInit = { generation, promise }
+    return promise
+  }
+
   const authSlice: AuthSlice = {
     captchaMode: "on-demand",
     loginUi: {
@@ -348,6 +381,7 @@ export function createYsuSchoolProvider(source: YSUContextSource): YsuSchoolProv
       return credential
     },
     async checkAuthStatus(): Promise<AuthStatus> {
+      await ensureInitialized()
       return { authenticated: await runtime.auth.isAuthenticated() }
     },
     isAuthenticated(): boolean {
@@ -791,6 +825,7 @@ export function createYsuSchoolProvider(source: YSUContextSource): YsuSchoolProv
 
   const casSlice: CasSlice = {
     async acquireServiceTicket(serviceUrl: string): Promise<CasServiceTicket> {
+      await ensureInitialized()
       const snapshot = runtime.ctx.session.getSnapshot()
       if (!snapshot.username || !snapshot.credential || !snapshot.isAuthenticated) {
         throw new ProviderError(ProviderErrorCode.AUTH_REQUIRED, "请先登录后获取 CAS 票据")
@@ -846,7 +881,27 @@ export function createYsuSchoolProvider(source: YSUContextSource): YsuSchoolProv
                 401
               )
             }
-            runtime.ctx.session.setSessionExpired(true)
+            const recovered = await runtime.relogin.reloginYSU({ silent: true }).catch(() => false)
+            if (recovered && lifecycleGeneration === capturedGeneration) {
+              const retried = await runtime.ctx.transition.withAuthTransition(() =>
+                runtime.cas.acquireServiceTicket(serviceUrl)
+              )
+              const afterRetry = runtime.ctx.session.getSnapshot()
+              if (
+                lifecycleGeneration !== capturedGeneration ||
+                afterRetry.activeSchoolId !== identity.schoolId ||
+                afterRetry.username !== identity.username
+              ) {
+                throw new ProviderError(
+                  ProviderErrorCode.AUTH_REQUIRED,
+                  "CAS 票据获取期间账户已切换"
+                )
+              }
+              return retried
+            }
+            if (lifecycleGeneration === capturedGeneration && isSameIdentity()) {
+              runtime.ctx.session.setSessionExpired(true)
+            }
           }
           throw error
         }
@@ -887,36 +942,7 @@ export function createYsuSchoolProvider(source: YSUContextSource): YsuSchoolProv
       await runtime.lifecycle.warmupSession()
     },
     initialize(): Promise<void> {
-      const currentCredential = runtime.ctx.session.getSnapshot().credential
-      if (initialized && initializedCredential === currentCredential) {
-        return Promise.resolve()
-      }
-      const generation = lifecycleGeneration
-      if (pendingInit?.generation === generation) {
-        return pendingInit.promise
-      }
-      const promise = runtime.ctx.transition
-        .withAuthTransition(async () => {
-          const latestCredential = runtime.ctx.session.getSnapshot().credential
-          if (
-            lifecycleGeneration !== generation ||
-            (initialized && initializedCredential === latestCredential)
-          ) {
-            return
-          }
-          await runtime.lifecycle.initializeSession()
-          if (lifecycleGeneration === generation) {
-            initialized = true
-            initializedCredential = latestCredential
-          }
-        })
-        .finally(() => {
-          if (pendingInit?.generation === generation) {
-            pendingInit = null
-          }
-        })
-      pendingInit = { generation, promise }
-      return promise
+      return ensureInitialized()
     },
     async reset(): Promise<void> {
       const generation = ++lifecycleGeneration
