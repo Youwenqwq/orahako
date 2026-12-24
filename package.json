@@ -1,6 +1,6 @@
 {
   "name": "orahako",
-  "version": "0.15.0-rc.2",
+  "version": "0.15.0-rc.3",
   "type": "module",
   "private": true,
   "scripts": {
