@@ -552,13 +552,14 @@ describe("@orahako/ui-network-activity", () => {
       })
       expect(dom.container.toHtml()).not.toContain("data-network-compact-done")
 
-      // Parallel burst where one request fails and another succeeds still surfaces the error exclamation
+      // Parallel burst where one request fails and another succeeds still surfaces the error exclamation,
+      // even when both share the exact same label, category, and method (different URLs)
       let finishFailA!: (outcome?: "ok" | "error" | "aborted") => void
       let finishOkB!: (outcome?: "ok" | "error" | "aborted") => void
       await act(async () => {
         vi.advanceTimersByTime(2_500)
-        finishFailA = http.activity.beginRequest("https://jwxt.ysu.edu.cn/grades", "POST")
-        finishOkB = http.activity.beginRequest("https://jwxt.ysu.edu.cn/schedule", "POST")
+        finishFailA = http.activity.beginRequest("https://jwxt.ysu.edu.cn/grades?page=1", "POST")
+        finishOkB = http.activity.beginRequest("https://jwxt.ysu.edu.cn/grades?page=2", "POST")
       })
       await act(async () => {
         finishFailA("error")
@@ -567,10 +568,27 @@ describe("@orahako/ui-network-activity", () => {
         finishOkB("ok")
       })
       expect(dom.container.toHtml()).toContain('data-network-compact-done="error"')
+      const sameGroupTrigger = findNode(dom.container, (node) =>
+        node.attributes.has("data-network-error-trigger")
+      )
+      expect(sameGroupTrigger).toBeDefined()
       await act(async () => {
-        vi.advanceTimersByTime(3_100)
+        clickNode(sameGroupTrigger!)
+      })
+      expect(dom.container.toHtml()).toContain('data-network-error-popover=""')
+      expect(dom.container.toHtml()).toContain('data-network-error-item=""')
+      expect(dom.container.toHtml()).toContain("拉取成绩单")
+      const closeSameGroupBtn = findNode(
+        dom.container,
+        (node) => node.attributes.get("aria-label") === "关闭"
+      )
+      await act(async () => {
+        clickNode(closeSameGroupBtn!)
       })
       expect(dom.container.toHtml()).not.toContain("data-network-compact-done")
+      await act(async () => {
+        vi.advanceTimersByTime(2_500)
+      })
 
       // Disabling showRequestLabel keeps only the spinner for requests while preserving task progress
       let finishSpinnerOnly1!: (outcome?: "ok" | "error" | "aborted") => void

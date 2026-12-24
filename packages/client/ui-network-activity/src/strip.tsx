@@ -196,24 +196,6 @@ function monotonicNow(): number {
   return typeof performance === "undefined" ? Date.now() : performance.now()
 }
 
-function collectUnresolvedFailedRecords(snapshot: NetworkActivitySnapshot): readonly FlowRow[] {
-  const sessionStart = snapshot.session?.startedAt ?? 0
-  const latestByTarget = new Map<string, FlowRow>()
-  for (const record of snapshot.history) {
-    if (record.startedAt < sessionStart) continue
-    const key = `${record.label ?? ""}::${record.category}::${record.method}`
-    latestByTarget.set(key, {
-      id: record.id,
-      category: record.category,
-      label: record.label,
-      startedAt: record.startedAt,
-      durationMs: record.durationMs,
-      outcome: record.outcome,
-    })
-  }
-  return Array.from(latestByTarget.values()).filter((item) => item.outcome === "error")
-}
-
 /** Byte progress for single-request tasks, request count for batches, plain label for indeterminate single tasks. */
 function taskLabel(t: Translator<NetworkActivityDictionary>, task: NetworkTask): string {
   const percent =
@@ -276,11 +258,11 @@ export const NetworkActivityStrip: SlotComponent<NetworkActivityStripProps> = (p
   const errorPopoverRef = useRef<HTMLDivElement | null>(null)
   const wasBusy = useRef(false)
   const session = snapshot.session
+  const unresolvedFailures = session?.unresolvedFailures ?? []
   const lastOutcome = snapshot.history[snapshot.history.length - 1]?.outcome
   const compactOutcome: "ok" | "error" | null =
-    session && session.unresolvedFailed > 0 ? "error" : lastOutcome === "ok" ? "ok" : null
-  const failedRecords =
-    compactDoneOutcome === "error" ? collectUnresolvedFailedRecords(snapshot) : []
+    unresolvedFailures.length > 0 ? "error" : lastOutcome === "ok" ? "ok" : null
+  const failedRecords = compactDoneOutcome === "error" ? unresolvedFailures : []
 
   useEffect(() => {
     if (!needsTick) return
@@ -396,6 +378,7 @@ export const NetworkActivityStrip: SlotComponent<NetworkActivityStripProps> = (p
       if (compactDoneOutcome === null || !showCompletionCheck) return null
       const isError = compactDoneOutcome === "error"
       if (isError) {
+        if (failedRecords.length === 0) return null
         const primaryFailed = failedRecords[0]
         const primaryLabel = primaryFailed
           ? resolveActivityLabel(

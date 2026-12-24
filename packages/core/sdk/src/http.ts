@@ -144,6 +144,11 @@ export interface NetworkActivitySession {
    * retry to the same target clears its entry and does not count as unresolved.
    */
   readonly unresolvedFailed: number
+  /**
+   * Sanitized records for each unresolved failed target in this session,
+   * matching `unresolvedFailed` in length without exposing raw URLs.
+   */
+  readonly unresolvedFailures: readonly NetworkActivityRecord[]
   readonly slowestCategory: NetworkActivityCategory | null
   readonly slowestLabel?: string
   readonly slowestMs: number

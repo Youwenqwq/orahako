@@ -994,6 +994,19 @@ describe("httpRuntimePlugin waterfall pipeline, proxy & native transports, and f
       unresolvedFailed: 1,
       totalMs: 2_200,
     })
+    expect(recorder.getSnapshot().session?.unresolvedFailures).toHaveLength(1)
+
+    // A different URL sharing the same label/category/method succeeding does not clear the failed target
+    clock = 2_310
+    const finishOtherSameGroup = recorder.beginRequest("https://example.com/other", "GET")
+    clock = 2_320
+    finishOtherSameGroup("ok")
+    expect(recorder.getSnapshot().session).toMatchObject({
+      count: 3,
+      failed: 1,
+      unresolvedFailed: 1,
+    })
+    expect(recorder.getSnapshot().session?.unresolvedFailures).toHaveLength(1)
 
     // Retrying the same target and succeeding clears unresolvedFailed while keeping historical failed count
     clock = 2_350
@@ -1001,16 +1014,32 @@ describe("httpRuntimePlugin waterfall pipeline, proxy & native transports, and f
     clock = 2_400
     finish2Retry("ok")
     expect(recorder.getSnapshot().session).toMatchObject({
-      count: 3,
+      count: 4,
       failed: 1,
       unresolvedFailed: 0,
       totalMs: 2_300,
     })
+    expect(recorder.getSnapshot().session?.unresolvedFailures).toHaveLength(0)
+
+    // Beyond MAX_HISTORY (100), early unresolved failures remain in session.unresolvedFailures
+    clock = 2_450
+    const finishEarlyFail = recorder.beginRequest("https://example.com/early-fail", "GET")
+    clock = 2_460
+    finishEarlyFail("error")
+    for (let i = 0; i < 105; i += 1) {
+      clock += 1
+      const finishExtra = recorder.beginRequest(`https://example.com/bulk/${i}`, "GET")
+      clock += 1
+      finishExtra("ok")
+    }
+    expect(recorder.getSnapshot().history).toHaveLength(100)
+    expect(recorder.getSnapshot().session?.unresolvedFailed).toBe(1)
+    expect(recorder.getSnapshot().session?.unresolvedFailures).toHaveLength(1)
 
     // Beyond 2000ms idle window -> starts fresh burst session
-    clock = 4_401
+    clock += 2_500
     const finish3 = recorder.beginRequest("https://example.com/fresh", "GET")
-    clock = 4_421
+    clock += 20
     finish3("ok")
     expect(recorder.getSnapshot().session).toMatchObject({
       count: 1,
@@ -1018,6 +1047,7 @@ describe("httpRuntimePlugin waterfall pipeline, proxy & native transports, and f
       unresolvedFailed: 0,
       totalMs: 20,
     })
+    expect(recorder.getSnapshot().session?.unresolvedFailures).toHaveLength(0)
     expect(recorder.getSnapshot().history).toHaveLength(1)
     recorder.dispose()
 

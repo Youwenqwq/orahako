@@ -60,7 +60,7 @@ interface MutableSession {
   count: number
   failed: number
   groups: Map<string, MutableGroup>
-  targetOutcomes: Map<string, NetworkActivityOutcome>
+  targetRecords: Map<string, NetworkActivityRecord>
   lastEndedAt: number
 }
 
@@ -304,7 +304,6 @@ export class HttpActivityRecorder implements PluginHttpActivityService {
           group.endedAt = endedAt
           current.count += 1
           if (outcome !== "ok") current.failed += 1
-          current.targetOutcomes.set(targetKey, outcome)
           current.lastEndedAt = endedAt
           current.endedAt = endedAt
           const record: NetworkActivityRecord = {
@@ -317,6 +316,7 @@ export class HttpActivityRecorder implements PluginHttpActivityService {
             durationMs: Math.max(0, endedAt - startedAt),
             outcome,
           }
+          current.targetRecords.set(targetKey, record)
           const nextHistory =
             this.history.length >= MAX_HISTORY
               ? this.history.slice(this.history.length - MAX_HISTORY + 1)
@@ -379,7 +379,7 @@ export class HttpActivityRecorder implements PluginHttpActivityService {
       count: 0,
       failed: 0,
       groups: new Map(),
-      targetOutcomes: new Map(),
+      targetRecords: new Map(),
       lastEndedAt: now,
     }
   }
@@ -459,9 +459,9 @@ export class HttpActivityRecorder implements PluginHttpActivityService {
         slowestMs = duration
       }
     }
-    let unresolvedFailed = 0
-    for (const outcome of current.targetOutcomes.values()) {
-      if (outcome === "error") unresolvedFailed += 1
+    const unresolvedFailures: NetworkActivityRecord[] = []
+    for (const record of current.targetRecords.values()) {
+      if (record.outcome === "error") unresolvedFailures.push(record)
     }
     return {
       startedAt: current.startedAt,
@@ -469,7 +469,8 @@ export class HttpActivityRecorder implements PluginHttpActivityService {
       totalMs: Math.max(0, current.endedAt - current.startedAt),
       count: current.count,
       failed: current.failed,
-      unresolvedFailed,
+      unresolvedFailed: unresolvedFailures.length,
+      unresolvedFailures,
       slowestCategory: slowestGroup?.category ?? null,
       ...(slowestGroup?.label !== undefined ? { slowestLabel: slowestGroup.label } : {}),
       slowestMs,
