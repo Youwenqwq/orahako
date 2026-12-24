@@ -198,7 +198,10 @@ For one-shot device positioning without writing platform branches, call
 runtime permissions when needed) and falls back to
 `navigator.geolocation.getCurrentPosition` on Web, normalizing errors to
 `GeolocationError` (`permission_denied`, `position_unavailable`, `timeout`,
-`unsupported`). Continuous `watch()` positioning and camera/QR scanning are not
+`unsupported`). Raw host positions are always `"wgs84"`; pass
+`coordinateSystem: "gcj02" | "bd09"` (or call `convertCoordinates(coords, from, to)`)
+when integrating with Chinese map/campus services that expect Mars or Baidu
+coordinates. Continuous `watch()` positioning and camera/QR scanning are not
 currently provided as host primitives; plugins that need them should use
 browser APIs (and bundle any decoder only inside that plugin) until shared
 cross-plugin demand warrants a host primitive.

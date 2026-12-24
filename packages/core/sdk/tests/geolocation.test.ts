@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   GeolocationError,
   NATIVE_GEOLOCATION_CAPABILITY,
+  convertCoordinates,
   getCurrentPosition,
   hasGeolocationCapability,
   type PluginNativeService,
@@ -97,8 +98,37 @@ describe("geolocation helper", () => {
         heading: 90,
         speed: 1.5,
       },
+      coordinateSystem: "wgs84",
       timestamp: 123456,
     })
+  })
+
+  it("converts returned coordinates when coordinateSystem is requested", async () => {
+    const invoke = vi.fn(async () => ({
+      coords: {
+        latitude: 39.9087,
+        longitude: 116.3975,
+        accuracy: 8,
+      },
+      timestamp: 456789,
+    }))
+    const native = createMockNative({ invoke: invoke as never })
+
+    const position = await getCurrentPosition(native, {
+      enableHighAccuracy: true,
+      coordinateSystem: "bd09",
+      loadCapabilities: async () => [],
+    })
+
+    // Native capability remains WGS-84 only; coordinateSystem is not forwarded.
+    expect(invoke).toHaveBeenCalledWith(NATIVE_GEOLOCATION_CAPABILITY, "getCurrentPosition", {
+      enableHighAccuracy: true,
+    })
+    const expected = convertCoordinates({ latitude: 39.9087, longitude: 116.3975 }, "wgs84", "bd09")
+    expect(position.coordinateSystem).toBe("bd09")
+    expect(position.coords.latitude).toBeCloseTo(expected.latitude, 8)
+    expect(position.coords.longitude).toBeCloseTo(expected.longitude, 8)
+    expect(position.coords.accuracy).toBe(8)
   })
 
   it("maps native errors into typed GeolocationError codes", async () => {
@@ -161,6 +191,7 @@ describe("geolocation helper", () => {
     })
     expect(position).toEqual({
       coords: { latitude: 31.2, longitude: 121.5, accuracy: 20 },
+      coordinateSystem: "wgs84",
       timestamp: 999,
     })
 
@@ -186,5 +217,45 @@ describe("geolocation helper", () => {
     const webNative = createMockNative({ isNative: false, hasGeo: false })
     await expect(getCurrentPosition(webNative)).rejects.toBeInstanceOf(GeolocationError)
     await expect(getCurrentPosition(webNative)).rejects.toMatchObject({ code: "unsupported" })
+  })
+})
+
+describe("convertCoordinates", () => {
+  it("returns unchanged coordinates when source and target systems match", () => {
+    const point = { latitude: 39.9087, longitude: 116.3975 }
+    expect(convertCoordinates(point, "wgs84", "wgs84")).toEqual(point)
+    expect(convertCoordinates(point, "gcj02", "gcj02")).toEqual(point)
+    expect(convertCoordinates(point, "bd09", "bd09")).toEqual(point)
+  })
+
+  it("converts mainland China coordinates across WGS-84, GCJ-02, and BD-09", () => {
+    const wgs = { latitude: 39.9087, longitude: 116.3975 }
+    const gcj = convertCoordinates(wgs, "wgs84", "gcj02")
+    const bd = convertCoordinates(wgs, "wgs84", "bd09")
+
+    // Known Tiananmen offsets: GCJ-02 shifts ~+0.0014 lat / ~+0.0062 lng; BD-09 shifts further.
+    expect(gcj.latitude).toBeCloseTo(39.9101, 3)
+    expect(gcj.longitude).toBeCloseTo(116.4037, 3)
+    expect(bd.latitude).toBeCloseTo(39.9163, 3)
+    expect(bd.longitude).toBeCloseTo(116.4102, 3)
+
+    // Round-trip precision
+    const gcjToWgs = convertCoordinates(gcj, "gcj02", "wgs84")
+    expect(gcjToWgs.latitude).toBeCloseTo(wgs.latitude, 6)
+    expect(gcjToWgs.longitude).toBeCloseTo(wgs.longitude, 6)
+
+    const bdToWgs = convertCoordinates(bd, "bd09", "wgs84")
+    expect(bdToWgs.latitude).toBeCloseTo(wgs.latitude, 6)
+    expect(bdToWgs.longitude).toBeCloseTo(wgs.longitude, 6)
+
+    const bdToGcj = convertCoordinates(bd, "bd09", "gcj02")
+    expect(bdToGcj.latitude).toBeCloseTo(gcj.latitude, 6)
+    expect(bdToGcj.longitude).toBeCloseTo(gcj.longitude, 6)
+  })
+
+  it("skips the WGS-84 <-> GCJ-02 offset for coordinates outside mainland China", () => {
+    const tokyo = { latitude: 35.6762, longitude: 139.6503 }
+    expect(convertCoordinates(tokyo, "wgs84", "gcj02")).toEqual(tokyo)
+    expect(convertCoordinates(tokyo, "gcj02", "wgs84")).toEqual(tokyo)
   })
 })
