@@ -352,8 +352,9 @@ export const TrainingPlanPage: SlotComponent<TrainingPlanPageProps> = (props) =>
                 value={requiredFilter}
                 onValueChange={setRequiredFilter}
                 title={t("trainingPlan.filters.requiredLabel")}
+                placeholder={t("trainingPlan.filters.allRequired")}
                 items={[
-                  { value: FILTER_ALL, label: t("trainingPlan.filters.all") },
+                  { value: FILTER_ALL, label: t("trainingPlan.filters.allRequired") },
                   { value: FILTER_REQUIRED_YES, label: t("trainingPlan.filters.requiredOnly") },
                   { value: FILTER_REQUIRED_NO, label: t("trainingPlan.filters.electiveOnly") },
                 ]}
@@ -363,8 +364,9 @@ export const TrainingPlanPage: SlotComponent<TrainingPlanPageProps> = (props) =>
                 value={termFilter}
                 onValueChange={setTermFilter}
                 title={t("trainingPlan.filters.termLabel")}
+                placeholder={t("trainingPlan.filters.allTerms")}
                 items={[
-                  { value: FILTER_ALL, label: t("trainingPlan.filters.all") },
+                  { value: FILTER_ALL, label: t("trainingPlan.filters.allTerms") },
                   ...termOptions.map((opt) => ({ value: opt, label: opt })),
                 ]}
               />
@@ -373,8 +375,9 @@ export const TrainingPlanPage: SlotComponent<TrainingPlanPageProps> = (props) =>
                 value={groupFilter}
                 onValueChange={setGroupFilter}
                 title={t("trainingPlan.filters.groupLabel")}
+                placeholder={t("trainingPlan.filters.allGroups")}
                 items={[
-                  { value: FILTER_ALL, label: t("trainingPlan.filters.all") },
+                  { value: FILTER_ALL, label: t("trainingPlan.filters.allGroups") },
                   ...groupOptions.map((opt) => ({ value: opt, label: opt })),
                 ]}
               />
@@ -512,8 +515,9 @@ export const TrainingPlanPage: SlotComponent<TrainingPlanPageProps> = (props) =>
                   value={requiredFilter}
                   onValueChange={setRequiredFilter}
                   title={t("trainingPlan.filters.requiredLabel")}
+                  placeholder={t("trainingPlan.filters.allRequired")}
                   items={[
-                    { value: FILTER_ALL, label: t("trainingPlan.filters.all") },
+                    { value: FILTER_ALL, label: t("trainingPlan.filters.allRequired") },
                     { value: FILTER_REQUIRED_YES, label: t("trainingPlan.filters.requiredOnly") },
                     { value: FILTER_REQUIRED_NO, label: t("trainingPlan.filters.electiveOnly") },
                   ]}
@@ -529,8 +533,9 @@ export const TrainingPlanPage: SlotComponent<TrainingPlanPageProps> = (props) =>
                   value={termFilter}
                   onValueChange={setTermFilter}
                   title={t("trainingPlan.filters.termLabel")}
+                  placeholder={t("trainingPlan.filters.allTerms")}
                   items={[
-                    { value: FILTER_ALL, label: t("trainingPlan.filters.all") },
+                    { value: FILTER_ALL, label: t("trainingPlan.filters.allTerms") },
                     ...termOptions.map((opt) => ({ value: opt, label: opt })),
                   ]}
                 />
@@ -548,8 +553,9 @@ export const TrainingPlanPage: SlotComponent<TrainingPlanPageProps> = (props) =>
                   value={groupFilter}
                   onValueChange={setGroupFilter}
                   title={t("trainingPlan.filters.groupLabel")}
+                  placeholder={t("trainingPlan.filters.allGroups")}
                   items={[
-                    { value: FILTER_ALL, label: t("trainingPlan.filters.all") },
+                    { value: FILTER_ALL, label: t("trainingPlan.filters.allGroups") },
                     ...groupOptions.map((opt) => ({ value: opt, label: opt })),
                   ]}
                 />

@@ -701,6 +701,15 @@ describe("@orahako/plugin-training-plan", () => {
       expect(dom.container.textContent).toContain("暂无学业完成数据")
       expect(dom.container.textContent).toContain("无预警")
     })
+    const requiredNode = findNode(
+      dom.container,
+      (node) => node.attributes.get("id") === "tp-required"
+    )
+    const termNode = findNode(dom.container, (node) => node.attributes.get("id") === "tp-term")
+    const groupNode = findNode(dom.container, (node) => node.attributes.get("id") === "tp-group")
+    expect(requiredNode).not.toBeNull()
+    expect(termNode).not.toBeNull()
+    expect(groupNode).not.toBeNull()
     expect(
       findNode(dom.container, (node) => node.attributes.has("data-training-plan-recalculate"))
     ).toBeNull()
