@@ -238,6 +238,14 @@ function RoomRow({
   )
 }
 
+function isQueryPending<T>(query: QuerySnapshot<T>): boolean {
+  return (
+    query.isLoading ||
+    (query.isRefreshing && query.data === undefined) ||
+    (query.status === "idle" && query.data === undefined && query.error === null)
+  )
+}
+
 function CourseScheduleView({
   title,
   subtitle,
@@ -426,7 +434,7 @@ export const SchoolSchedulePage: SlotComponent<SchoolSchedulePageProps> = (props
                 title={selectedClass.className}
                 subtitle={selectedClass.subtitle}
                 courses={classScheduleQuery.data ?? []}
-                isLoading={classScheduleQuery.isLoading}
+                isLoading={isQueryPending(classScheduleQuery)}
                 isFavorite={favoriteClassIds.has(selectedClass.classId)}
                 onToggleFavorite={() => props.toggleFavoriteClass(selectedClass)}
                 snapshot={currentWeekQuery.data ?? null}
@@ -592,7 +600,7 @@ export const SchoolSchedulePage: SlotComponent<SchoolSchedulePageProps> = (props
 
               {!hasClassFilter ? (
                 <EmptyState title={t("selectClassHint")} />
-              ) : (classesQuery.isLoading || classesQuery.isRefreshing) && classes.length === 0 ? (
+              ) : isQueryPending(classesQuery) && classes.length === 0 ? (
                 <LoadingCards />
               ) : filteredClasses.length === 0 ? (
                 <EmptyState title={t("noClasses")} />
@@ -643,7 +651,7 @@ export const SchoolSchedulePage: SlotComponent<SchoolSchedulePageProps> = (props
                 title={selectedRoom.name}
                 subtitle={selectedRoom.subtitle}
                 courses={roomScheduleQuery.data ?? []}
-                isLoading={roomScheduleQuery.isLoading}
+                isLoading={isQueryPending(roomScheduleQuery)}
                 isFavorite={favoriteRoomCodes.has(selectedRoom.code)}
                 onToggleFavorite={() => props.toggleFavoriteRoom(selectedRoom)}
                 snapshot={currentWeekQuery.data ?? null}
@@ -795,7 +803,7 @@ export const SchoolSchedulePage: SlotComponent<SchoolSchedulePageProps> = (props
 
               {!hasRoomFilter ? (
                 <EmptyState title={t("selectRoomHint")} />
-              ) : (roomsQuery.isLoading || roomsQuery.isRefreshing) && rooms.length === 0 ? (
+              ) : isQueryPending(roomsQuery) && rooms.length === 0 ? (
                 <LoadingCards />
               ) : rooms.length === 0 ? (
                 <EmptyState title={t("noRooms")} />

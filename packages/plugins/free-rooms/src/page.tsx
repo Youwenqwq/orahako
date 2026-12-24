@@ -496,7 +496,13 @@ export const FreeRoomsPage: SlotComponent<FreeRoomsPageProps> = (props) => {
     const cachedCourses =
       scan.scopeKey === scopeKey ? scan.schedulesByRoom[selectedRoom.code] : undefined
     const detailCourses = cachedCourses ?? selectedRoomScheduleQuery.data ?? []
-    const detailLoading = cachedCourses === undefined && selectedRoomScheduleQuery.isLoading
+    const detailLoading =
+      cachedCourses === undefined &&
+      (selectedRoomScheduleQuery.isLoading ||
+        (selectedRoomScheduleQuery.isRefreshing && selectedRoomScheduleQuery.data === undefined) ||
+        (selectedRoomScheduleQuery.status === "idle" &&
+          selectedRoomScheduleQuery.data === undefined &&
+          selectedRoomScheduleQuery.error === null))
     const isFav = favoriteCodeSet.has(selectedRoom.code)
     const matchedRoom = rooms.find((r) => r.code === selectedRoom.code)
 

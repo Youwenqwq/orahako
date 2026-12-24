@@ -705,6 +705,25 @@ describe("@orahako/plugin-school-schedule export discipline, lazy filtering & ti
     expect(store.source.getSnapshot().selectedClass).toBeNull()
     expect(router.current.getSnapshot().href).toBe(hrefBeforeBack)
 
+    // Selecting a class while schedule fetch is still pending must not flash "该学期暂无排课"
+    const pendingSchedule =
+      Promise.withResolvers<Awaited<ReturnType<typeof getSchoolClassSchedule>>>()
+    getSchoolClassSchedule.mockImplementationOnce(() => pendingSchedule.promise)
+    await act(async () => {
+      store.actions.selectClass({
+        classId: "cls-pending-1",
+        className: "待加载班",
+      })
+    })
+    expect(dom.container.textContent).not.toContain("该学期暂无排课")
+    await act(async () => {
+      pendingSchedule.resolve([])
+      await Promise.resolve()
+    })
+    await vi.waitFor(() => {
+      expect(dom.container.textContent).toContain("该学期暂无排课")
+    })
+
     // Switch to room tab, switch locale to English, and search classrooms
     await act(async () => {
       injected.setTab("room")
