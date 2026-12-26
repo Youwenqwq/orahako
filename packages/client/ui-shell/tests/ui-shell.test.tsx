@@ -8,7 +8,9 @@ import {
   defineDictionary,
   definePlugin,
   PLUGIN_API_VERSION,
+  registerNativeHostBridge,
   validatePluginManifest,
+  WEB_HOST_BRIDGE,
   type CompositionSource,
   type PluginNativeCapabilityService,
   type PluginNativeService,
@@ -1637,10 +1639,21 @@ describe("Non-Academic Community Composition Integration (<OrahakoApp />)", () =
     } as unknown as typeof ResizeObserver
 
     try {
+      registerNativeHostBridge({
+        platform: "harmony",
+        isNative: true,
+        capabilities: {
+          ...WEB_HOST_BRIDGE.capabilities,
+          describe: async () => ({
+            capabilities: [{ id: "native.immersive-material", version: 1, methods: [] }],
+          }),
+        },
+      })
       const dockPlugin = definePlugin({
         manifest: {
           id: "demo.dock",
           name: "Dock Demo",
+          nativeCapabilities: ["native.immersive-material@1"],
           version: "1.0.0",
           apiVersion: PLUGIN_API_VERSION,
           kind: "feature",
@@ -1649,6 +1662,12 @@ describe("Non-Academic Community Composition Integration (<OrahakoApp />)", () =
         },
         inject: ["ui", "slots"] as const,
         apply(ctx) {
+          ctx.ui.registerTheme({
+            id: "native",
+            name: "Native",
+            css: ":root { --radius: 1rem; }",
+            nativeAppearance: { chrome: ({ kind }) => <div data-test-native={kind} /> },
+          })
           ctx.ui.registerPage({ id: "home", title: "Home", route: "dock-home" }, () => (
             <div>DOCK_HOME</div>
           ))
@@ -1679,6 +1698,7 @@ describe("Non-Academic Community Composition Integration (<OrahakoApp />)", () =
           composition: {
             version: 1,
             id: "test.dock",
+            optionalNativeCapabilities: { harmony: ["native.immersive-material@1"] },
             defaults: {
               shell: `${SHELL_PLUGIN_ID}:default`,
               landing: "dock-home",
@@ -1723,6 +1743,12 @@ describe("Non-Academic Community Composition Integration (<OrahakoApp />)", () =
       expect(dockEl?.textContent).toContain("PLAYER_DOCK")
       expect(navEl).toBeTruthy()
 
+      await act(async () => {
+        host.preferences.setActiveTheme("demo.dock:native")
+      })
+      expect(navEl?.findByAttr("data-test-native", "tabs")).toBeTruthy()
+      expect(navEl?.findByAttr("data-shell-bottom-scrim")).toBeUndefined()
+
       // Simulate measured border-box heights for both mobile nav (64px) and dock (72px).
       ;(
         navEl as unknown as { getBoundingClientRect: () => { height: number } }
@@ -1738,6 +1764,12 @@ describe("Non-Academic Community Composition Integration (<OrahakoApp />)", () =
       expect(rootStyle.getPropertyValue("--mobile-bottom-nav-height")).toBe("64px")
       expect(rootStyle.getPropertyValue("--shell-dock-height")).toBe("72px")
       expect(rootStyle.getPropertyValue("--shell-bottom-inset")).toBe("136px")
+
+      await act(async () => {
+        host.preferences.setActiveTheme("")
+      })
+      expect(navEl?.findByAttr("data-test-native")).toBeUndefined()
+      expect(navEl?.findByAttr("data-shell-bottom-scrim")).toBeTruthy()
 
       // Desktop viewport: mobile nav is hidden (height 0), only dock contributes.
       ;(
@@ -1764,6 +1796,7 @@ describe("Non-Academic Community Composition Integration (<OrahakoApp />)", () =
       await host.dispose()
     } finally {
       globalThis.ResizeObserver = originalResizeObserver
+      registerNativeHostBridge(null)
     }
   })
 

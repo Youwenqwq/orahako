@@ -7,6 +7,7 @@ import {
   isAppVersionCompatible,
   getHostPlatform,
   isLazyDefinedPlugin,
+  isUnavailableHarmonyTheme,
   resolveCompositionNativeCapabilities,
   resolveMarketUrls,
   selectCompatibleRelease,
@@ -946,6 +947,14 @@ export class PluginHost {
   }
 
   private assertAppCompatible(manifest: PluginManifest): void {
+    const platform = getHostPlatform()
+    if (
+      platform === "harmony" &&
+      manifest.kind === "theme" &&
+      isUnavailableHarmonyTheme(manifest, platform, this.effectiveNativeCapabilities())
+    ) {
+      throw new Error("This theme requires HarmonyOS API 26 and immersive material support")
+    }
     const minimum = manifest.minAppVersion
     if (minimum === undefined) return
     if (!semver.valid(this.appVersion)) {
@@ -976,7 +985,13 @@ export class PluginHost {
     const native = this.runtime.context.get("native") as PluginNativeService | undefined
     if (!native?.isNative) return expected
     const available = new Set(this.availableNativeCapabilities())
-    return expected.filter((capability) => available.has(capability))
+    const optional = resolveCompositionNativeCapabilities(
+      this.composition.optionalNativeCapabilities,
+      getHostPlatform()
+    )
+    return [...new Set([...expected, ...optional])].filter((capability) =>
+      available.has(capability)
+    )
   }
 
   private validateNativeCapabilityProfile(): void {
@@ -1320,8 +1335,12 @@ export class PluginHost {
 
   private async loadInstalled(): Promise<void> {
     const installed = await this.packages.listSnapshots()
+    const platform = getHostPlatform()
+    const capabilities = platform === "harmony" ? this.effectiveNativeCapabilities() : []
     const enabled = installed.filter(
-      (snapshot) => !this.preferences.isPluginDisabled(snapshot.manifest.id)
+      ({ manifest }) =>
+        !this.preferences.isPluginDisabled(manifest.id) &&
+        !isUnavailableHarmonyTheme(manifest, platform, capabilities)
     )
     if (enabled.length === 0) return
     for (const snapshot of enabled) {

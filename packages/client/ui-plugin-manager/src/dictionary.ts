@@ -167,6 +167,8 @@ export const pluginsDictionary = defineDictionary({
     marketCurrentDeviceOnly: "仅看当前设备",
     marketShowIncompatible: "显示不适用插件",
     incompatibleBadge: "当前不可用",
+    incompatibleHarmonyThemeNotice:
+      "该主题需要 HarmonyOS API 26 及以上版本，并且设备和应用均支持沉浸光感。",
     incompatibleScopeNotice: "该插件仅适用于其他学校或服务源，当前环境暂不可用。",
     incompatibleProviderNotice: "当前服务源暂不支持该插件。",
     incompatibleDependencyNotice: "缺少所需前置插件：{id}。",
@@ -371,6 +373,8 @@ export const pluginsDictionary = defineDictionary({
     marketCurrentDeviceOnly: "This device only",
     marketShowIncompatible: "Show incompatible",
     incompatibleBadge: "Unavailable",
+    incompatibleHarmonyThemeNotice:
+      "This theme requires HarmonyOS API 26 or later and immersive material support in both the app and device.",
     incompatibleScopeNotice:
       "This plugin targets another school or service provider and is unavailable in the current environment.",
     incompatibleProviderNotice: "This plugin is not supported by the active service provider.",

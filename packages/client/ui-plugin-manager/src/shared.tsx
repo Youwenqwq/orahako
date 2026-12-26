@@ -41,6 +41,8 @@ export function formatIncompatibilityReason(
 ): string {
   if (!reason) return t("incompatibleProviderNotice")
   switch (reason.kind) {
+    case "harmony-theme-unavailable":
+      return t("incompatibleHarmonyThemeNotice")
     case "scope":
       return t("incompatibleScopeNotice")
     case "provider-unsupported":

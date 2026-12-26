@@ -7,6 +7,9 @@ import { cryptoFramework } from '@kit.CryptoArchitectureKit'
 import { util } from '@kit.ArkTS'
 import { HarmonyHostProxy } from '../bridge/HarmonyHostProxy'
 import { BackButtonEvent, NativeState } from '../bridge/NativeState'
+import { MaterialPanel } from './MaterialPanel'
+import { FloatingTabs, MaterialNode } from './MaterialView'
+import { MaterialSpec } from '../bridge/capabilities/ImmersiveMaterialCapability'
 import { WebDownloadHandler } from '../bridge/WebDownloadHandler'
 
 const APP_ORIGIN = 'https://localhost/'
@@ -25,6 +28,13 @@ struct Index {
     this.getUIContext().getHostContext() as common.UIAbilityContext
   private readonly bridgeToken: string = createBridgeToken()
   private readonly proxy: HarmonyHostProxy = new HarmonyHostProxy(this.context, this.bridgeToken)
+  private readonly materials = this.proxy.capabilities.material
+  private nodes: Map<string, MaterialNode> = new Map()
+  @State private floating: MaterialSpec | null = null
+  @State private panel: MaterialSpec[] = []
+  @State private embedded: string[] = []
+  @State private frames: Map<string, Position> = new Map()
+  @State private sizes: Map<string, SizeOptions> = new Map()
   private readonly downloadHandler: WebDownloadHandler = new WebDownloadHandler(this.context)
   private readonly schemeHandler: webview.WebSchemeHandler = new webview.WebSchemeHandler()
   private bridgeScripts: Array<ScriptItem> = []
@@ -45,7 +55,54 @@ struct Index {
     ['webmanifest', 'application/manifest+json'],
   ])
 
+  private removeMaterial(id: string): void {
+    if (this.floating?.id === id) this.floating = null
+    const node = this.nodes.get(id)
+    if (!node) return
+    this.embedded = this.embedded.filter((key) => key !== id)
+    this.frames.delete(id)
+    this.sizes.delete(id)
+    this.nodes.delete(id)
+    node.close()
+  }
+
+  private onEmbed(event: NativeEmbedDataInfo): void {
+    if (!event.embedId) return
+    if (event.status === NativeEmbedStatus.DESTROY) {
+      this.nodes.forEach((node, key) => {
+        if (node.embedId === event.embedId) this.removeMaterial(key)
+      })
+      return
+    }
+    const info = event.info
+    if (!info || !info.id || info.type !== 'orahakomaterial') return
+    const id = info.id
+    const spec = this.materials?.view(id)
+    if (!spec || spec.floating) return
+    const width = this.getUIContext().px2vp(info.width ?? 0)
+    const height = this.getUIContext().px2vp(info.height ?? 0)
+    if (width <= 0 || height <= 0) return
+    const existing = this.nodes.get(id)
+    if (event.status === NativeEmbedStatus.CREATE && event.surfaceId) {
+      if (existing) this.removeMaterial(id)
+      this.nodes.set(id, new MaterialNode(spec, event.embedId, event.surfaceId, width, height))
+    } else if (existing && existing.embedId === event.embedId) {
+      existing.resize(width, height)
+    } else return
+    this.frames.set(id, { x: `${info.position?.x ?? 0}px`, y: `${info.position?.y ?? 0}px` })
+    this.sizes.set(id, { width: width, height: height })
+    if (!this.embedded.includes(id)) this.embedded.push(id)
+  }
+
   aboutToAppear(): void {
+    if (this.materials) {
+      this.materials.present = (spec) => { this.panel = spec ? [spec] : [] }
+      this.materials.updateView = (spec) => {
+        if (spec.floating) this.floating = spec
+        else this.nodes.get(spec.id)?.update(spec)
+      }
+      this.materials.removeView = (id) => this.removeMaterial(id)
+    }
     try {
       const bytes = this.context.resourceManager.getRawFileContentSync('orahako-host-bridge.js')
       const template = util.TextDecoder.create('utf-8').decodeToString(bytes)
@@ -80,8 +137,28 @@ struct Index {
   }
 
   build() {
-    Column() {
+    Stack() {
+      ForEach(this.embedded, (key: string) => {
+        NodeContainer(this.nodes.get(key))
+          .position(this.frames.get(key))
+          .size(this.sizes.get(key))
+      }, (key: string) => key)
       Web({ src: '', controller: this.controller })
+      .registerNativeEmbedRule('object', 'orahakomaterial')
+      .enableNativeEmbedMode(this.materials !== undefined)
+      .onNativeEmbedLifecycleChange((event) => this.onEmbed(event))
+      .onNativeEmbedGestureEvent((event) => {
+        if (this.panel.length > 0) {
+          event.result?.setGestureEventResult(true)
+          return
+        }
+        let handled = false
+        this.nodes.forEach((node) => {
+          if (node.embedId === event.embedId) handled = node.touch(event.touchEvent)
+        })
+        event.result?.setGestureEventResult(handled)
+      })
+      .onPageBegin(() => this.materials?.reset())
       .javaScriptAccess(true)
       .domStorageAccess(true)
       .databaseAccess(true)
@@ -126,6 +203,16 @@ struct Index {
       })
         .width('100%')
         .height('100%')
+      if (this.floating) {
+        FloatingTabs({ spec: this.floating })
+          .position({ bottom: 0, left: 0 })
+          .visibility(this.floating.visible ? Visibility.Visible : Visibility.Hidden)
+      }
+      ForEach(this.panel, (spec: MaterialSpec) => {
+        WithTheme({ colorMode: spec.dark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
+          MaterialPanel({ spec: spec, finish: (id: string, index: number) => { this.materials?.finish(id, index) } })
+        }
+      }, (spec: MaterialSpec) => spec.id)
     }
     .width('100%')
     .height('100%')

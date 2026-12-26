@@ -154,7 +154,17 @@ export type PluginNavigationContribution = PluginNavigationDefinition & {
   readonly pluginId: string
 }
 
+/** Mobile chrome is owned by the shell. A theme can render these controls only on a compatible host. */
+export interface NativeChromeProps {
+  readonly kind: "tabs" | "back" | "menu"
+  readonly labels: readonly string[]
+  readonly selected: number
+  readonly onSelect: (index: number) => void
+  readonly fallback: ReactNode
+}
+
 export interface PluginThemeDefinition {
+  readonly nativeAppearance?: { readonly chrome: ComponentType<NativeChromeProps> }
   readonly id: string
   readonly name: string
   readonly css: string

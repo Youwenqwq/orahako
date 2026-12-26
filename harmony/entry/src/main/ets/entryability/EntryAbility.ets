@@ -40,7 +40,12 @@ export default class EntryAbility extends UIAbility {
     }).catch((error: BusinessError) => {
       console.error(`Unable to enable full-screen layout: ${error.code} ${error.message}`)
     })
-    mainWindow.on('avoidAreaChange', this.onAvoidAreaChange)
+    try {
+      mainWindow.on('avoidAreaChange', this.onAvoidAreaChange)
+    } catch (error) {
+      // The window can become unavailable during startup. Keep the initial safe-area read.
+      console.warn(`Unable to observe safe area: ${String(error)}`)
+    }
     windowStage.loadContent('pages/Index', (error: BusinessError) => {
       if (error.code) {
         console.error(`Unable to load Orahako: ${error.code} ${error.message}`)
@@ -49,7 +54,11 @@ export default class EntryAbility extends UIAbility {
   }
 
   onWindowStageDestroy(): void {
-    NativeState.mainWindow?.off('avoidAreaChange', this.onAvoidAreaChange)
+    try {
+      NativeState.mainWindow?.off('avoidAreaChange', this.onAvoidAreaChange)
+    } catch (error) {
+      console.warn(`Unable to remove safe area listener: ${String(error)}`)
+    }
     NativeState.mainWindow = null
     NativeState.controller = null
   }

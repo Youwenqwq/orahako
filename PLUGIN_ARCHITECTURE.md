@@ -129,11 +129,14 @@ cd android && ./gradlew verifyNativeComposition testDebugUnitTest
 
 ## 跨平台原生能力矩阵
 
+组合中的 `nativeCapabilities` 是启动时校验的必需能力。`optionalNativeCapabilities` 是按平台合并的可选白名单，只有当前原生壳实际声明的条目才会对插件可用；缺少可选项不影响启动。
+
 各平台宿主通过 `NativeHostBridge` 独立声明已注册的能力集合，插件统一通过 `ctx.native.capabilities.has(...)` 与特征探测优雅降级：
 
 | 原生能力 | Android | HarmonyOS NEXT | Web PWA | 说明 |
 | --- | :---: | :---: | :---: | --- |
 | `native.webview@1` / `native.secure-storage@1` / `native.haptics@1` | ✓ | ✓ | — | 基础壳与安全存储 |
+| `native.immersive-material@1` | — | 可选 | — | [沉浸光感](docs/HARMONY_IMMERSIVE_MATERIAL.md)：API 26+ 支持设备的原生控件、菜单和弹层 |
 | `native.files@1` | ✓ | ✓ | — | 文本/文件导出（APK 下载/安装仅 Android） |
 | `native.ota@1` | ✓ | ✓ | — | Web OTA 热更新（含 SHA-256 校验与回滚） |
 | `calendar.sync@1` | ✓ | ✓ | — | 系统日历同步 |
