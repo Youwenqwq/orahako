@@ -6,28 +6,18 @@
 - 在鸿蒙端，声明此能力的外部 `theme` 依赖该接口。不可用时，宿主拒绝安装或启用，冷启动跳过已安装主题的脚本和样式。插件列表保留安装记录并标为「当前不可用」。重新支持后按原启用偏好加载。
 - 普通 `feature` 插件仍可在缺少该能力时使用网页回退。Android、Web 端不提供此原生接口。
 
-## 体验示例
+## 接入前提
 
-1. 构建并安装本分支 HAP。外部 ZIP 无法给缺少此原生实现的旧壳补装 ArkUI。
-2. 初次启动可选「仅本地运行」→ 选择学校页底部「想先试试看？体验演示模式」。确认登录页显示「演示大学」，使用任意示例学号和密码即可。
-3. 打开「我的」→「插件」→「安装 ZIP」，选择 [示例主题](../harmony/examples/immersive-theme/manifest.json) 的打包文件，点击「应用主题」。
-4. 在「我的」→「更多工具」→「沉浸光感」查看设备档位，切换触摸流光和材质厚度，拖动滑块，打开菜单、对话框和半模态。体验页在插件启用时即可使用，默认外壳的原生导航仅在选用主题后启用。
-5. 回到插件列表应用默认主题，或停用示例插件，检查底部导航及返回按钮是否恢复。
+需要使用本分支编译的 HarmonyOS 壳，并在 API 26 及以上、设备实际支持沉浸光感的环境运行。插件 ZIP 不能为旧版壳补充 ArkUI 实现。
 
-```sh
-pnpm plugin pack harmony/examples/immersive-theme harmony-immersive.zip
-pnpm run build
-pnpm run sync:harmony
-cd harmony
-hvigorw assembleHap --mode module -p product=default -p buildMode=release --no-daemon
-```
+鸿蒙专属插件不属于通用 Web、Android 插件市场包。后续如单独发布或提 PR，应将本页和 SDK 中的源代码一起带入目标插件仓库；本 PR 不新增可安装演示插件。
 
-## 接入
+## 插件接入
 
-在插件 manifest 声明 `"nativeCapabilities": ["native.immersive-material@1"]`，并在 manifest 和 `definePlugin` 中注入 `native`、`ui`。在本仓示例目录使用以下相对引用。独立插件可以将 [material-sdk](../harmony/material-sdk/index.tsx) 下的两个源文件放入插件源码，改用相对导入。辅助代码由打包器随插件打包，`react`、`@orahako/sdk` 使用宿主模块。
+在插件 manifest 声明 `"nativeCapabilities": ["native.immersive-material@1"]`，并在 manifest 和 `definePlugin` 中注入 `native`、`ui`。先将 [material-sdk](../harmony/material-sdk/index.tsx) 和 [client.ts](../harmony/material-sdk/client.ts) 复制到插件源码目录，例如 `harmony-material-sdk/`；辅助代码由打包器随插件打包，`react`、`@orahako/sdk` 使用宿主模块。
 
 ```tsx
-import { createMaterialClient, createNativeChrome } from "../../../material-sdk"
+import { createMaterialClient, createNativeChrome } from "./harmony-material-sdk"
 
 // definePlugin.apply(ctx) 内
 const client = createMaterialClient(ctx.native)
@@ -41,7 +31,7 @@ ctx.ui.registerTheme({
 })
 ```
 
-普通功能插件可以仅使用面板和控件，无需注册主题。用页面的 `inject` 传递 client；在页面卸载时调用 `client.dismiss()` 关闭本客户端发起的弹层。完整示例见 [src/index.tsx](../harmony/examples/immersive-theme/src/index.tsx)。
+普通功能插件可以仅使用面板和控件，无需注册主题。用页面的 `inject` 传递 client；在页面卸载时调用 `client.dismiss()` 关闭本客户端发起的弹层。插件停用或卸载时调用 `client.dispose()` 清理控件与事件。
 
 ```tsx
 <NativeMaterialView
@@ -64,7 +54,7 @@ ctx.ui.registerTheme({
 ZIP 插件可以使用 `ArkUIView` 将组件树交给 ArkTS 渲染，不依赖主题。先通过 `(await client.getCapabilities()).components` 检查所需组件。更新树时传入新对象，保持外层组件、label 和材质参数稳定，SDK 会更新原来的原生视图。不要在树中传函数，用节点 key 接收事件。
 
 ```tsx
-import { ArkUIView, type MaterialClient } from "../../../material-sdk"
+import { ArkUIView, type MaterialClient } from "./harmony-material-sdk"
 import { useState } from "react"
 
 function Counter({ client }: { client: MaterialClient }) {
@@ -109,12 +99,12 @@ function Counter({ client }: { client: MaterialClient }) {
 
 - 选项 1–8 项，每项最多 48 个 UTF-16 码元；标题不超过 80，正文不超过 600。全页最多注册 24 个原生视图。面板用于短内容，避免在小屏展示长列表或长正文。
 - 可选参数：`thickness` 为 0–4（极薄至极厚），`shadow`、`invert`、`interactive`、`light` 分别请求阴影、反色、交互形变、触摸流光。具体支持取决于组件与系统。弹出时的边缘流光与触摸流光是不同效果，前者由系统控制。
-- `uiMaterial.getGlobalMaterialLevel()` 反映固定算力档位。系统自行适配用户光感设置和空间动效，插件不读取或覆盖用户的系统偏好。普通 DOM 卡片不能直接应用 ArkUI 材质，示例中的 CSS 只负责常规网页配色和排版。
+- `uiMaterial.getGlobalMaterialLevel()` 反映固定算力档位。系统自行适配用户光感设置和空间动效，插件不读取或覆盖用户的系统偏好。普通 DOM 卡片不能直接应用 ArkUI 材质，普通 CSS 只负责常规网页配色和排版。
 - 内嵌控件经 ArkWeb 同层渲染，使用 `createView`、`updateView`、`releaseView` 与 `ready/change` 事件。插件无需操作宿主 DOM。请勿把普通网页滤镜视为系统效果。同层纹理无法可靠采样下方网页内容。默认外壳的悬浮 Tabs 改用 ArkWeb 上方的独立 ArkUI 图层，由系统绘制磨砂材质、阴影和底部渐变。一个页面最多使用一个悬浮底栏。网页弹层遮住导航中心时，SDK 隐藏该原生层。动效强度及帧率需在目标设备复核。
 - Android、Web 和不支持的旧壳不注册该能力。插件应在 `createMaterialClient` 返回空值时跳过原生功能；声明该能力不等于设备支持。启用主题前后均应允许用户返回默认外观。
 
 ## 验收
 
-用演示数据检查冷启动、连续切换页面、横竖屏、深浅色、弹层取消与切后台、插件停用及重启。真机还需对照系统光感设置检查菜单弹出时的边缘流光、触摸形变、底部导航背景与滚动帧率。低版本设备检查未声明能力时仍可正常启动。
+在支持设备上用目标插件检查冷启动、连续切换页面、横竖屏、深浅色、弹层取消与切后台、插件停用及重启。真机还需对照系统光感设置检查菜单弹出时的边缘流光、触摸形变、底部导航背景与滚动帧率。低版本设备检查未声明能力时仍可正常启动。
 
 参考：[华为沉浸光感简介](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/arkts-immersive-light-sense-overview)、[组件适配](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/arkts-immersive-light-sense-component-adaptation)、[ArkWeb 同层渲染](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/web-same-layer)。
