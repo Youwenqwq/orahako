@@ -1,6 +1,10 @@
 # HarmonyOS 沉浸光感插件接口（实验）
 
-`native.immersive-material@1` 只在具备该能力的 HarmonyOS 壳上注册。需要 API 26.0.0 及以上、设备支持系统材质且应用未禁用材质。当前工程目标 SDK 26.0.1，最低版本仍为 API 12。旧壳无需新增能力即可启动。没有新增系统权限。
+`native.immersive-material@1` 只在具备该能力的 HarmonyOS 壳上注册。需要 API 26.0.0 及以上、设备支持系统材质且应用未禁用材质。当前工程目标 SDK 26.0.1，最低版本仍为 API 12。没有新增系统权限。
+
+- API 12–25、缺少桥接接口的旧壳或材质探测失败时，不注册任何插件 ArkUI 能力。即使组件未设置 `systemMaterial` 也不能调用。应用保留默认导航和普通插件。
+- 在鸿蒙端，声明此能力的外部 `theme` 依赖该接口。不可用时，宿主拒绝安装或启用，冷启动跳过已安装主题的脚本和样式。插件列表保留安装记录并标为「当前不可用」。重新支持后按原启用偏好加载。
+- 普通 `feature` 插件仍可在缺少该能力时使用网页回退。Android、Web 端不提供此原生接口。
 
 ## 体验示例
 
@@ -44,8 +48,14 @@ ctx.ui.registerTheme({
   client={client}
   options={{ kind: "toggle", labels: ["开启提醒"], value: Number(enabled) }}
   onChange={(value) => setEnabled(Boolean(value))}
-  fallback={<input type="checkbox" checked={enabled}
-    onChange={(e) => setEnabled(e.target.checked)} aria-label="开启提醒" />}
+  fallback={
+    <input
+      type="checkbox"
+      checked={enabled}
+      onChange={(e) => setEnabled(e.target.checked)}
+      aria-label="开启提醒"
+    />
+  }
 />
 ```
 
@@ -65,7 +75,10 @@ function Counter({ client }: { client: MaterialClient }) {
       label="进度"
       style={{ height: 88 }}
       tree={{
-        type: "Column", key: "group", space: 8, width: "100%",
+        type: "Column",
+        key: "group",
+        space: 8,
+        width: "100%",
         children: [
           { type: "Button", key: "step", text: "增加 10%", systemMaterial: true },
           { type: "Progress", key: "progress", width: "100%", value },
@@ -86,13 +99,13 @@ function Counter({ client }: { client: MaterialClient }) {
 
 ## 接口与限制
 
-| 接口 | 行为 |
-| --- | --- |
-| `getCapabilities()` | 返回 `supported`、`level`、`controls`、`components`。档位为 exquisite / gentle / smooth 或 unavailable。 |
+| 接口                                  | 行为                                                                                                                                                               |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `getCapabilities()`                   | 返回 `supported`、`level`、`controls`、`components`。档位为 exquisite / gentle / smooth 或 unavailable。                                                           |
 | `showMenu`、`showDialog`、`showSheet` | 传入 `{ labels, title?, message?, ...options }`，返回选项下标，取消返回 `null`。菜单只显示选项。宿主一次只允许一个面板，后台或占用时拒绝新调用，调用方需处理异常。 |
-| `dismiss()`、`dispose()` | 关闭该客户端的面板；释放时还会移除订阅和视图。宿主退后台关闭面板，重新加载页面时释放视图。 |
-| `NativeMaterialView` | `toggle` 取 0/1，`slider` 取 0–100 整数，`select` 取选项下标。传入 `style` 调整尺寸，`onChange` 更新值。未就绪时显示 `fallback`，3.5 秒后放弃本次挂载。 |
-| `createNativeChrome(client)` | 默认外壳在移动端传入标签、选中下标和回调。支持底部横向浮动 Tabs、Navigation 标题栏返回和更多菜单。导航行为仍由外壳决定。 |
+| `dismiss()`、`dispose()`              | 关闭该客户端的面板；释放时还会移除订阅和视图。宿主退后台关闭面板，重新加载页面时释放视图。                                                                         |
+| `NativeMaterialView`                  | `toggle` 取 0/1，`slider` 取 0–100 整数，`select` 取选项下标。传入 `style` 调整尺寸，`onChange` 更新值。未就绪时显示 `fallback`，3.5 秒后放弃本次挂载。            |
+| `createNativeChrome(client)`          | 默认外壳在移动端传入标签、选中下标和回调。支持底部横向浮动 Tabs、Navigation 标题栏返回和更多菜单。导航行为仍由外壳决定。                                           |
 
 - 选项 1–8 项，每项最多 48 个 UTF-16 码元；标题不超过 80，正文不超过 600。全页最多注册 24 个原生视图。面板用于短内容，避免在小屏展示长列表或长正文。
 - 可选参数：`thickness` 为 0–4（极薄至极厚），`shadow`、`invert`、`interactive`、`light` 分别请求阴影、反色、交互形变、触摸流光。具体支持取决于组件与系统。弹出时的边缘流光与触摸流光是不同效果，前者由系统控制。

@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit'
 import { deviceInfo } from '@kit.BasicServicesKit'
 import { vibrator } from '@kit.SensorServiceKit'
-import { ImmersiveMaterialCapability, materialAvailable } from './capabilities/ImmersiveMaterialCapability'
+import { ImmersiveMaterialCapability } from './capabilities/ImmersiveMaterialCapability'
 import { NativeState } from './NativeState'
 import {
   CapabilityDescriptor,
@@ -75,8 +75,8 @@ class ReleasedResult {
 }
 
 class WebViewCapability implements NativeCapability {
-  private material: ImmersiveMaterialCapability
-  constructor(material: ImmersiveMaterialCapability) {
+  private readonly material?: ImmersiveMaterialCapability
+  constructor(material?: ImmersiveMaterialCapability) {
     this.material = material
   }
 
@@ -96,7 +96,7 @@ class WebViewCapability implements NativeCapability {
       if (method === 'setSystemBarAppearance') {
         if (deviceInfo.deviceType === '2in1') return new EmptyResult()
         const isDark = payload['isDark'] === true
-        this.material.setDark(isDark)
+        this.material?.setDark(isDark)
         // @SuppressWarnings syscap
         await NativeState.mainWindow?.setWindowSystemBarProperties({
           statusBarContentColor: isDark ? '#FFFFFF' : '#000000',
@@ -168,7 +168,7 @@ export class CapabilityRegistry implements NativeCapabilityLifecycle {
   private readonly mediaPlayback: MediaPlaybackCapability
   private leaseCounter: number = 0
 
-  readonly material = new ImmersiveMaterialCapability()
+  readonly material = ImmersiveMaterialCapability.create()
 
   constructor(context: common.UIAbilityContext) {
     NativeState.abilityContext = context
@@ -192,23 +192,23 @@ export class CapabilityRegistry implements NativeCapabilityLifecycle {
       new HapticsCapability(),
       ...createWidgetCapabilities(context),
     ]
-    if (materialAvailable()) all.push(this.material)
+    if (this.material) all.push(this.material)
     for (const capability of all) this.capabilities.set(capability.descriptor.id, capability)
     NativeState.capabilityLifecycle = this
   }
 
   onForeground(): void {
-    this.material.onForeground()
+    this.material?.onForeground()
     this.motion.onForeground()
   }
 
   onBackground(): void {
-    this.material.onBackground()
+    this.material?.onBackground()
     this.motion.onBackground()
   }
 
   dispose(): void {
-    this.material.dispose()
+    this.material?.dispose()
     this.ota.dispose()
     this.motion.dispose()
     this.mediaPlayback.dispose()

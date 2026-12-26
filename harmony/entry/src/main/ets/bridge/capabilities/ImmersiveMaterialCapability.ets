@@ -7,31 +7,30 @@ const ID = 'native.immersive-material'
 const VIEWS = ['arkui', 'tabs', 'back', 'menu', 'toggle', 'slider', 'select']
 const PANELS = ['showMenu', 'showDialog', 'showSheet']
 
-export function materialAvailable(): boolean {
-  if (deviceInfo.sdkApiVersion < 26 || !deviceInfo.apiAvailable('26.0.0')) return false
+// The entire plugin surface, including plain ArkUI nodes, requires API 26.
+// Older devices do not have apiAvailable itself.
+function materialLevel(): string | undefined {
+  if (deviceInfo.sdkApiVersion < 26) return undefined
   try {
-    return uiMaterial.isImmersiveMaterialSupported() &&
-      uiMaterial.getMaterialInfo().state !== uiMaterial.MaterialState.DISABLE
+    if (deviceInfo.apiAvailable('26.0.0')) {
+      if (!uiMaterial.isImmersiveMaterialSupported() ||
+        uiMaterial.getMaterialInfo().state === uiMaterial.MaterialState.DISABLE) return undefined
+      const level = uiMaterial.getGlobalMaterialLevel()
+      return level === uiMaterial.MaterialLevel.EXQUISITE ? 'exquisite' :
+        level === uiMaterial.MaterialLevel.GENTLE ? 'gentle' : 'smooth'
+    }
   } catch {
-    return false
+    // A failed probe must not prevent the regular web shell from starting.
+    return undefined
   }
+  return undefined
 }
 
 class Support {
-  supported: boolean = materialAvailable()
-  level: string = 'unavailable'
-  controls: string[] = []
-  components: string[] = []
-  constructor() {
-    if (!this.supported) return
-    if (deviceInfo.apiAvailable('26.0.0')) {
-      const level = uiMaterial.getGlobalMaterialLevel()
-      this.level = level === uiMaterial.MaterialLevel.EXQUISITE ? 'exquisite' :
-        level === uiMaterial.MaterialLevel.GENTLE ? 'gentle' : 'smooth'
-      this.controls = VIEWS.concat(PANELS)
-      this.components = ARK_COMPONENTS
-    }
-  }
+  level: string = materialLevel() ?? 'unavailable'
+  supported: boolean = this.level !== 'unavailable'
+  controls: string[] = this.supported ? VIEWS.concat(PANELS) : []
+  components: string[] = this.supported ? ARK_COMPONENTS : []
 }
 
 function checkedId(payload: Record<string, Object>, key: string = 'id'): string {
@@ -93,7 +92,7 @@ export class MaterialSpec {
     this.light = payload['light'] !== false
   }
 
-  material(): uiMaterial.ImmersiveMaterial {
+  material() {
     if (deviceInfo.apiAvailable('26.0.0')) {
       return new uiMaterial.ImmersiveMaterial({
         style: this.thickness as uiMaterial.ImmersiveStyle, applyShadow: this.shadow,
@@ -111,6 +110,12 @@ class Result {
 }
 
 export class ImmersiveMaterialCapability implements NativeCapability {
+  static create(): ImmersiveMaterialCapability | undefined {
+    return materialLevel() ? new ImmersiveMaterialCapability() : undefined
+  }
+
+  private constructor() {}
+
   readonly descriptor: CapabilityDescriptor = {
     id: ID, version: 1,
     methods: ['getCapabilities', 'showDialog', 'showMenu', 'showSheet', 'dismiss', 'createView', 'updateView', 'releaseView']
@@ -180,7 +185,7 @@ export class ImmersiveMaterialCapability implements NativeCapability {
       if (this.views.delete(id)) this.removeView(id)
       return new Result(0)
     }
-    if (!materialAvailable()) throw new Error('Immersive material unavailable')
+    if (!materialLevel()) throw new Error('Immersive material unavailable')
     if (method === 'updateView') {
       const previous = this.views.get(id)
       if (!previous || this.releaseKeys.get(id) !== checkedId(payload, 'releaseKey')) {

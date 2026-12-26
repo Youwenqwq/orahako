@@ -968,6 +968,56 @@ describe("PluginHost boot, bundles, and recovery", () => {
     host.dispose()
   })
 
+  it("skips installed Harmony themes before import when ArkUI is missing, without disabling ordinary plugins", async () => {
+    registerNativeHostBridge({
+      ...SdkNamespace.WEB_HOST_BRIDGE,
+      platform: "harmony",
+      isNative: true,
+    })
+    const store = new PluginPackageStore({ backend: createMemoryPackageBackend() })
+    const nativeCapabilities = ["native.immersive-material@1"]
+    const manifest = makeManifest("ext.native-theme", { kind: "theme", nativeCapabilities })
+    const encoder = new TextEncoder()
+    const theme = zipSync({
+      "manifest.json": encoder.encode(JSON.stringify(manifest)),
+      "index.js": encoder.encode("export default { apply() {} }"),
+    })
+    const imports = vi
+      .spyOn(URL, "createObjectURL")
+      .mockReturnValue("data:text/javascript;base64," + btoa("export default { apply() {} }"))
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
+    const host = new PluginHost(
+      {
+        appVersion: "0.17.0",
+        appBuild: "harmony-legacy",
+        composition: {
+          id: "test.legacy",
+          version: 1,
+          defaults: {},
+          plugins: [],
+          optionalNativeCapabilities: { harmony: nativeCapabilities },
+        },
+        plugins: [],
+      },
+      { platformModules: {}, packages: store }
+    )
+    try {
+      await store.install(theme)
+      await store.install(makeExternalZip("ext.ordinary", "1.0.0"))
+      await host.bootstrap()
+      expect(host.loadErrors.size).toBe(0)
+      expect(host.runtime.get("ext.ordinary")?.status).toBe("active")
+      expect(host.runtime.get(manifest.id)).toBeUndefined()
+      expect(await store.read(manifest.id)).toBeDefined()
+      await expect(host.enable(manifest.id)).rejects.toThrow("API 26")
+      await expect(host.install(theme)).rejects.toThrow("API 26")
+      expect(imports).toHaveBeenCalledOnce()
+    } finally {
+      host.dispose()
+      registerNativeHostBridge(null)
+    }
+  })
+
   it("records stale installed manifests per plugin without blocking valid packages", async () => {
     let blobCounter = 0
     vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {

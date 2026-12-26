@@ -586,6 +586,8 @@ export const PluginsPage: SlotComponent<PluginsPageProps> = (props) => {
   }
 
   const compatibilityContext = {
+    platform,
+    nativeCapabilities,
     scopeId: environment.scopeId,
     supportedPlugins: environment.supportedPlugins,
     installedPlugins: installedPluginVersions,
@@ -608,6 +610,8 @@ export const PluginsPage: SlotComponent<PluginsPageProps> = (props) => {
       const compat = evaluatePluginCompatibility(
         {
           id: state.manifest.id,
+          kind: state.manifest.kind,
+          nativeCapabilities: state.manifest.nativeCapabilities,
           scopes: state.manifest.scopes,
           requires: state.manifest.requires,
           inject: state.manifest.inject,
@@ -648,6 +652,8 @@ export const PluginsPage: SlotComponent<PluginsPageProps> = (props) => {
       const compat = evaluatePluginCompatibility(
         {
           id: pkg.manifest.id,
+          kind: pkg.manifest.kind,
+          nativeCapabilities: pkg.manifest.nativeCapabilities,
           scopes: pkg.manifest.scopes,
           requires: pkg.manifest.requires,
           inject: pkg.manifest.inject,

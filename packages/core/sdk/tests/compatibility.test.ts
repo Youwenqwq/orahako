@@ -73,6 +73,29 @@ describe("plugin scopes & compatibility evaluation", () => {
     expect(index.plugins[0]?.versions[0]?.scopes).toEqual(["ysu"])
   })
 
+  it("only requires the material bridge for Harmony themes, not feature fallbacks", () => {
+    const theme = {
+      id: "demo.material",
+      kind: "theme" as const,
+      nativeCapabilities: ["native.immersive-material@1"],
+    }
+    const legacy = { platform: "harmony", scopeId: null, nativeCapabilities: [] }
+    expect(evaluatePluginCompatibility(theme, legacy)).toEqual({
+      compatible: false,
+      reason: { kind: "harmony-theme-unavailable" },
+    })
+    expect(evaluatePluginCompatibility({ ...theme, kind: "feature" }, legacy).compatible).toBe(true)
+    for (const platform of ["android", "web"]) {
+      expect(evaluatePluginCompatibility(theme, { ...legacy, platform }).compatible).toBe(true)
+    }
+    expect(
+      evaluatePluginCompatibility(theme, {
+        ...legacy,
+        nativeCapabilities: theme.nativeCapabilities,
+      }).compatible
+    ).toBe(true)
+  })
+
   it("evaluates scope, provider allowlist, requires, and inject compatibility", () => {
     // Scope mismatch
     expect(
