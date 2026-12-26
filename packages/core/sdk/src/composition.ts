@@ -44,6 +44,8 @@ export interface AppComposition {
   identity?: CompositionIdentity
   defaults: CompositionDefaults
   nativeCapabilities?: CompositionNativeCapabilities
+  /** Advertise only when present in the running host. Never required for boot. */
+  optionalNativeCapabilities?: CompositionNativeCapabilities
   market?: { indexUrl: string }
   plugins: readonly CompositionEntry[]
 }
@@ -73,6 +75,7 @@ export interface CompositionBundle {
   readonly identity?: CompositionIdentity
   readonly defaults?: Partial<CompositionDefaults>
   readonly nativeCapabilities?: CompositionNativeCapabilities
+  readonly optionalNativeCapabilities?: CompositionNativeCapabilities
   readonly market?: { readonly indexUrl: string }
   readonly plugins?: readonly CompositionEntry[]
   readonly patches?: readonly CompositionEntryPatch[]
@@ -168,7 +171,7 @@ export function composeBundles(
   const entries: CompositionEntry[] = []
   const seenPluginIds = new Set<string>()
   const capabilitiesByPlatform = new Map<HostPlatform, string[]>()
-  const seenCapabilitiesByPlatform = new Map<HostPlatform, Set<string>>()
+  const optionalCapabilities: CompositionNativeCapabilities = {}
   let defaults: CompositionDefaults = {}
   let identity: CompositionIdentity | undefined
   let market: { indexUrl: string } | undefined
@@ -188,24 +191,17 @@ export function composeBundles(
     if (bundle.defaults !== undefined) {
       defaults = { ...defaults, ...bundle.defaults }
     }
-    for (const [platform, platformCapabilities] of Object.entries(
-      bundle.nativeCapabilities ?? {}
-    ) as [HostPlatform, readonly string[] | undefined][]) {
-      if (!platformCapabilities || platformCapabilities.length === 0) continue
-      let list = capabilitiesByPlatform.get(platform)
-      let seen = seenCapabilitiesByPlatform.get(platform)
-      if (!list || !seen) {
-        list = []
-        seen = new Set<string>()
-        capabilitiesByPlatform.set(platform, list)
-        seenCapabilitiesByPlatform.set(platform, seen)
-      }
-      for (const capability of platformCapabilities) {
-        if (!seen.has(capability)) {
-          seen.add(capability)
-          list.push(capability)
-        }
-      }
+    for (const [platform, ids] of Object.entries(bundle.nativeCapabilities ?? {})) {
+      if (ids?.length)
+        capabilitiesByPlatform.set(platform, [
+          ...new Set([...(capabilitiesByPlatform.get(platform) ?? []), ...ids]),
+        ])
+    }
+    for (const [platform, ids] of Object.entries(bundle.optionalNativeCapabilities ?? {})) {
+      if (ids?.length)
+        optionalCapabilities[platform] = [
+          ...new Set([...(optionalCapabilities[platform] ?? []), ...ids]),
+        ]
     }
     for (const entry of bundle.plugins ?? []) {
       if (seenPluginIds.has(entry.id)) {
@@ -231,6 +227,9 @@ export function composeBundles(
     ...(identity !== undefined ? { identity } : {}),
     defaults,
     ...(nativeCapabilities !== undefined ? { nativeCapabilities } : {}),
+    ...(Object.keys(optionalCapabilities).length
+      ? { optionalNativeCapabilities: optionalCapabilities }
+      : {}),
     ...(market !== undefined ? { market } : {}),
     plugins: entries,
   }

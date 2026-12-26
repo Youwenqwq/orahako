@@ -43,6 +43,9 @@ describe("default composition", () => {
       landing: "overview",
       schoolId: "ysu",
     })
+    expect(composition.optionalNativeCapabilities).toEqual({
+      harmony: ["native.immersive-material@1"],
+    })
     expect(composition.nativeCapabilities).toEqual({
       android: [
         "native.files@1",

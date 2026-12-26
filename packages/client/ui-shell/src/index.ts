@@ -469,6 +469,10 @@ export const uiShellPlugin = definePlugin<
             appearance: appearanceSource,
             pluginUpdates: ctx.pluginUpdates?.state ?? STATIC_PLUGIN_UPDATES_SOURCE,
           },
+          ...(ctx.native.platform === "harmony" &&
+          ctx.native.capabilities.has("native.immersive-material@1")
+            ? { supportsNativeChrome: true }
+            : {}),
           setColorMode,
           syncThemeColor: () => ctx.appearance?.syncThemeColor?.(),
           performHaptic: (effect: HapticEffect) => ctx.haptics?.perform(effect),

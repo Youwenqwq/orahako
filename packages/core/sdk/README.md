@@ -266,6 +266,8 @@ contribution after a failure gets a clean boundary instead of the old fallback.
 
 The active shell, theme, and startup page are host-managed preferences—shells and settings must not maintain duplicate preference stores. Color mode (`light` / `dark` / `system`) and `.dark` class synchronization are provided by the shared `appearance` runtime service (`optionalInject: ["appearance"]`), keeping replacement shells pure UI. When `activeTheme` is unset or empty, no theme is injected; disabling a plugin clears its owned `activeShell` and `activeTheme` preferences, while policy-only suspension preserves them.
 
+On compatible HarmonyOS builds, a theme declaring `native.immersive-material@1` can supply `nativeAppearance.chrome` to the default mobile shell. The shell passes `NativeChromeProps` with navigation callbacks and a fallback. Feature plugins can also use native controls and panels independently. See the [HarmonyOS material guide](../../../docs/HARMONY_IMMERSIVE_MATERIAL.md) for capability detection, packaging and cleanup.
+
 Shells and themes that only support a single palette (such as a classic light-only shell) may declare `forcedColorMode: "light" | "dark"` on `registerShell` / `registerTheme`. The host `appearance` runtime enforces the declared mode while that shell/theme is active and restores the user's saved preference when switching away—avoid manipulating `document.documentElement.classList` directly.
 
 Custom shells and `root`-slot applications do not have to render `props.children` for every route:

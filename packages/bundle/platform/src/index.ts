@@ -20,6 +20,7 @@ export const platformBundle = defineBundle({
     android: [...SHARED_PLATFORM_NATIVE_CAPABILITIES, "background.tasks@1"],
     harmony: [...SHARED_PLATFORM_NATIVE_CAPABILITIES],
   },
+  optionalNativeCapabilities: { harmony: ["native.immersive-material@1"] },
   plugins: [
     { id: "orahako.runtime.slots", protected: true },
     { id: "orahako.runtime.storage", protected: true },

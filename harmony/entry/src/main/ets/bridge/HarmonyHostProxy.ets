@@ -61,7 +61,7 @@ class LaunchUrlResult {
 }
 
 export class HarmonyHostProxy {
-  private readonly capabilities: CapabilityRegistry
+  readonly capabilities: CapabilityRegistry
   private readonly http: HttpHandler = new HttpHandler()
 
   private readonly context: common.UIAbilityContext

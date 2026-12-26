@@ -122,8 +122,17 @@ export class PluginUIRegistry
         trackPluginRegistration(ctx, () =>
           this.registerNavigationGroupInternal(manifest.id, group)
         ),
-      registerTheme: (theme) =>
-        trackPluginRegistration(ctx, () => this.registerThemeInternal(manifest.id, theme)),
+      registerTheme: (theme) => {
+        if (
+          theme.nativeAppearance &&
+          !manifest.nativeCapabilities?.includes("native.immersive-material@1")
+        ) {
+          throw new Error(
+            "Native chrome requires a declared native.immersive-material@1 capability"
+          )
+        }
+        return trackPluginRegistration(ctx, () => this.registerThemeInternal(manifest.id, theme))
+      },
       registerShell: registerShellScoped as PluginUIService["registerShell"],
     }
   }

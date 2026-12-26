@@ -1169,6 +1169,7 @@ describe("PluginHost boot, bundles, and recovery", () => {
       appBuild: "harmony-profile-test",
       composition: {
         id: "test.harmony-profile",
+        optionalNativeCapabilities: { harmony: ["native.immersive-material@1"] },
         version: 1,
         defaults: {},
         nativeCapabilities: {
@@ -1191,7 +1192,42 @@ describe("PluginHost boot, bundles, and recovery", () => {
       } as unknown as PluginNativeService)
       await harmonyOkHost.bootstrap()
       expect(harmonyOkHost.bootstrapError).toBeUndefined()
+      const runtime = harmonyOkHost.runtime.context.get("packageRuntime") as PluginPackageRuntime
+      expect(runtime.nativeCapabilities()).toEqual(["native.files@1"])
       harmonyOkHost.dispose()
+
+      const supportedHost = new PluginHost(source, {
+        platformModules: {},
+        packages: new PluginPackageStore({ backend: createMemoryPackageBackend() }),
+      })
+      supportedHost.runtime.context.set("native", {
+        isNative: true,
+        platform: "harmony",
+        capabilities: {
+          list: () =>
+            ["native.files", "native.immersive-material", "background.tasks"].map((id) => ({
+              id,
+              version: 1,
+              methods: [],
+            })),
+          has: vi.fn(),
+          invoke: vi.fn(),
+          acquire: vi.fn(),
+        },
+        saveImage: vi.fn(),
+        requestNotificationPermission: vi.fn(),
+        requestExactAlarmPermission: vi.fn(),
+        requestBatteryOptimizationExemption: vi.fn(),
+        onForeground: vi.fn(),
+        getDeviceInfo: vi.fn(),
+      } satisfies PluginNativeService)
+      await supportedHost.bootstrap()
+      const supported = supportedHost.runtime.context.get("packageRuntime") as PluginPackageRuntime
+      expect(supported.nativeCapabilities()).toEqual([
+        "native.files@1",
+        "native.immersive-material@1",
+      ])
+      supportedHost.dispose()
 
       const harmonyMissingHost = new PluginHost(source, { platformModules: {} })
       harmonyMissingHost.runtime.context.set("native", {

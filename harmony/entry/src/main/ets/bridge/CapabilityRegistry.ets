@@ -1,6 +1,7 @@
 import { common } from '@kit.AbilityKit'
 import { deviceInfo } from '@kit.BasicServicesKit'
 import { vibrator } from '@kit.SensorServiceKit'
+import { ImmersiveMaterialCapability, materialAvailable } from './capabilities/ImmersiveMaterialCapability'
 import { NativeState } from './NativeState'
 import {
   CapabilityDescriptor,
@@ -74,6 +75,11 @@ class ReleasedResult {
 }
 
 class WebViewCapability implements NativeCapability {
+  private material: ImmersiveMaterialCapability
+  constructor(material: ImmersiveMaterialCapability) {
+    this.material = material
+  }
+
   readonly descriptor: CapabilityDescriptor = {
     id: 'native.webview',
     version: 1,
@@ -90,6 +96,7 @@ class WebViewCapability implements NativeCapability {
       if (method === 'setSystemBarAppearance') {
         if (deviceInfo.deviceType === '2in1') return new EmptyResult()
         const isDark = payload['isDark'] === true
+        this.material.setDark(isDark)
         // @SuppressWarnings syscap
         await NativeState.mainWindow?.setWindowSystemBarProperties({
           statusBarContentColor: isDark ? '#FFFFFF' : '#000000',
@@ -161,6 +168,8 @@ export class CapabilityRegistry implements NativeCapabilityLifecycle {
   private readonly mediaPlayback: MediaPlaybackCapability
   private leaseCounter: number = 0
 
+  readonly material = new ImmersiveMaterialCapability()
+
   constructor(context: common.UIAbilityContext) {
     NativeState.abilityContext = context
     this.motion = new MotionCapability(context)
@@ -170,7 +179,7 @@ export class CapabilityRegistry implements NativeCapabilityLifecycle {
       console.error(`Unable to reconcile OTA state on startup: ${String(error)}`)
     })
     const all: Array<NativeCapability> = [
-      new WebViewCapability(),
+      new WebViewCapability(this.material),
       new SecureStorageCapability(context),
       new FilesCapability(context),
       new CalendarSyncCapability(context),
@@ -183,19 +192,23 @@ export class CapabilityRegistry implements NativeCapabilityLifecycle {
       new HapticsCapability(),
       ...createWidgetCapabilities(context),
     ]
+    if (materialAvailable()) all.push(this.material)
     for (const capability of all) this.capabilities.set(capability.descriptor.id, capability)
     NativeState.capabilityLifecycle = this
   }
 
   onForeground(): void {
+    this.material.onForeground()
     this.motion.onForeground()
   }
 
   onBackground(): void {
+    this.material.onBackground()
     this.motion.onBackground()
   }
 
   dispose(): void {
+    this.material.dispose()
     this.ota.dispose()
     this.motion.dispose()
     this.mediaPlayback.dispose()
@@ -226,7 +239,9 @@ export class CapabilityRegistry implements NativeCapabilityLifecycle {
     const separator = idWithVersion.lastIndexOf('@')
     const id = separator >= 0 ? idWithVersion.substring(0, separator) : idWithVersion
     const capability = this.capabilities.get(id)
-    if (!capability) throw new Error(`Capability is unavailable: ${idWithVersion}`)
+    if (!capability || (capability === this.material && idWithVersion !== 'native.immersive-material@1')) {
+      throw new Error(`Capability is unavailable: ${idWithVersion}`)
+    }
     const payload = JSON.parse(payloadJson) as Record<string, Object>
     return JSON.stringify(await capability.invoke(method, payload))
   }

@@ -1,0 +1,14 @@
+{
+  "id": "houzijun.harmony.immersive",
+  "name": "鸿蒙 · 沉浸光感",
+  "description": "适用于支持系统材质的鸿蒙实验壳，包含原生导航主题和控件体验页。",
+  "version": "0.1.0-beta.3",
+  "apiVersion": 1,
+  "kind": "theme",
+  "entry": "dist/index.js",
+  "minAppVersion": "0.15.0-rc.3",
+  "nativeCapabilities": ["native.immersive-material@1"],
+  "inject": ["ui", "native"],
+  "formFactors": ["mobile"],
+  "providerIndependent": true
+}

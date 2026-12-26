@@ -976,7 +976,13 @@ export class PluginHost {
     const native = this.runtime.context.get("native") as PluginNativeService | undefined
     if (!native?.isNative) return expected
     const available = new Set(this.availableNativeCapabilities())
-    return expected.filter((capability) => available.has(capability))
+    const optional = resolveCompositionNativeCapabilities(
+      this.composition.optionalNativeCapabilities,
+      getHostPlatform()
+    )
+    return [...new Set([...expected, ...optional])].filter((capability) =>
+      available.has(capability)
+    )
   }
 
   private validateNativeCapabilityProfile(): void {
