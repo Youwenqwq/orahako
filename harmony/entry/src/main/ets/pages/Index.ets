@@ -203,11 +203,15 @@ struct Index {
       })
         .width('100%')
         .height('100%')
-      if (this.floating) {
-        FloatingTabs({ spec: this.floating })
-          .position({ bottom: 0, left: 0 })
-          .visibility(this.floating.visible ? Visibility.Visible : Visibility.Hidden)
-      }
+      // A release and create can share a frame. Remount for a new handle so onAppear
+      // sends ready again, but keep same-handle updates bound to the live spec.
+      ForEach(this.floating ? [this.floating.id] : [], (id: string) => {
+        if (this.floating && this.floating.id === id) {
+          FloatingTabs({ spec: this.floating })
+            .position({ bottom: 0, left: 0 })
+            .visibility(this.floating.visible ? Visibility.Visible : Visibility.Hidden)
+        }
+      }, (id: string) => id)
       ForEach(this.panel, (spec: MaterialSpec) => {
         WithTheme({ colorMode: spec.dark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
           MaterialPanel({ spec: spec, finish: (id: string, index: number) => { this.materials?.finish(id, index) } })
