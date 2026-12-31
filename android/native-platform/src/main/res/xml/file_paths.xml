@@ -2,4 +2,5 @@
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <cache-path name="my_cache_images" path="." />
     <external-cache-path name="apk_update" path="orahako_apk_update/" />
+    <external-files-path name="camera_pictures" path="Pictures/" />
 </paths>
