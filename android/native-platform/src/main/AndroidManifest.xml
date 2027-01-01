@@ -26,6 +26,16 @@
         android:name="android.hardware.sensor.accelerometer"
         android:required="false" />
 
+    <!-- Android 11+ package visibility for Capacitor BridgeWebChromeClient capture inputs. -->
+    <queries>
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+        <intent>
+            <action android:name="android.media.action.VIDEO_CAPTURE" />
+        </intent>
+    </queries>
+
     <application>
         <!-- APK update hand-off from the files capability. -->
         <provider

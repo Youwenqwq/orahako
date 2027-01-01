@@ -381,6 +381,13 @@ to detect the host environment instead of probing platform-specific globals or i
 foreground (unifying Web `visibilitychange` and native lifecycle hooks), and
 `ctx.native.getDeviceInfo()` for non-identifying host device metadata.
 
+For image upload flows in WebView hosts, `<input type="file" accept="image/*" />` opens the
+gallery/file picker without camera capture on Android (Capacitor's `BridgeWebChromeClient`
+only launches the system camera when `capture` is present). Use a plain `accept="image/*"`
+input for gallery selection, and provide a separate `accept="image/*" capture="environment"`
+input when direct camera capture is needed. Clear `event.target.value = ""` inside `onChange`
+so re-selecting the same image still fires.
+
 Use `ctx.native.capabilities` to discover (`list`, `has`), acquire and invoke
 versioned capabilities. `acquire` returns a release function. Always gate optional
 native features on `ctx.native.capabilities.has(...)` rather than hardcoding a single

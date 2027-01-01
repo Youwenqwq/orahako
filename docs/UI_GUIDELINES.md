@@ -82,6 +82,9 @@
   - 在非被动 `touchmove` 上拦截多指手势，防止 Android WebView 原生视口双指缩放穿透整页；桌面端滚轮缩放同样须通过原生 `addEventListener("wheel", ..., { passive: false })` 拦截默认滚动，禁止在 React 合成 `onWheel` 内依赖 `preventDefault()`；
   - 局部横向/拖拽手势避让下拉刷新与 Tab 左右滑动。
 - **叠加底图信息**：有清晰官方底图时优先直接复用，交互点位上不叠加冗余文字遮挡底图信息。
+- **拍照与相册取图**：
+  - 常规选图场景（头像、自定义背景、普通附件等）使用 `<input type="file" accept="image/*" />`，不强加 `capture` 属性以免阻断相册选图；
+  - 需要现场拍照的场景（如签到、核验等）应分别提供独立的"拍照"（`<input type="file" accept="image/*" capture="environment" />`）与"从相册选择"（`<input type="file" accept="image/*" />`）入口，避免仅凭单个 `<input>` 依赖各端 WebView 默认行为；文件选中回调中及时清空 `event.target.value = ""`，确保连续选择同一文件也能触发 `onChange`。
 
 ---
 
