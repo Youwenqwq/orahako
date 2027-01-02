@@ -591,6 +591,7 @@ export interface CustomScheduleItem {
   readonly recurrence: CustomScheduleRecurrence
   readonly date?: string
   readonly weekDay?: number
+  readonly weekDays?: readonly number[]
   readonly weekList?: readonly number[]
   /** Academic scope key when scoped to a school/user/semester; null/undefined means global personal item. */
   readonly semesterScope?: string | null
@@ -710,12 +711,27 @@ export function isCustomItemActiveInScope(item: CustomScheduleItem, scope: strin
   return scope !== null && item.semesterScope === scope
 }
 
-export function customItemToCourse(item: CustomScheduleItem, totalWeeks: number): Course | null {
-  if (item.timeMode !== "section") return null
+export function resolveCustomItemWeekDays(
+  item: Pick<CustomScheduleItem, "weekDay" | "weekDays">
+): number[] {
+  if (Array.isArray(item.weekDays)) {
+    const valid = [
+      ...new Set(item.weekDays.filter((d) => Number.isInteger(d) && d >= 1 && d <= 7)),
+    ].sort((a, b) => a - b)
+    if (valid.length > 0) return valid
+  }
+  if (typeof item.weekDay === "number" && Number.isInteger(item.weekDay)) {
+    if (item.weekDay >= 1 && item.weekDay <= 7) return [item.weekDay]
+  }
+  return []
+}
+
+export function customItemToCourses(item: CustomScheduleItem, totalWeeks: number): Course[] {
+  if (item.timeMode !== "section") return []
   const startSection = item.startSection ?? 1
   const endSection = Math.max(startSection, item.endSection ?? startSection)
-  const weekDay = item.weekDay ?? 1
-  if (!Number.isInteger(weekDay) || weekDay < 1 || weekDay > 7) return null
+  const weekDays = resolveCustomItemWeekDays(item)
+  if (weekDays.length === 0) return []
 
   const maxWeeks = Math.max(1, totalWeeks || 20)
   const weekList =
@@ -724,8 +740,9 @@ export function customItemToCourse(item: CustomScheduleItem, totalWeeks: number)
           (a, b) => a - b
         )
       : Array.from({ length: maxWeeks }, (_, i) => i + 1)
+  const weeks = formatWeekList(weekList)
 
-  return {
+  return weekDays.map((weekDay) => ({
     name: item.title,
     classroom: item.location,
     teacher: item.teacher,
@@ -733,24 +750,20 @@ export function customItemToCourse(item: CustomScheduleItem, totalWeeks: number)
     startSection,
     endSection,
     weekList,
-    weeks: formatWeekList(weekList),
+    weeks,
     scheduleId: `custom:${item.id}`,
     ...(item.deliveryMode ? { deliveryMode: item.deliveryMode } : {}),
     ...(item.note ? { note: item.note } : {}),
-  }
+  }))
 }
 
-export function customItemToOverlayEntry(
+export function customItemToOverlayEntries(
   item: CustomScheduleItem,
   pluginId: string
-): ScheduleEntry | null {
+): ScheduleEntry[] {
   if (item.timeMode === "section" && item.recurrence !== "once") {
-    return null
+    return []
   }
-  const parsedDateWeekday = item.date ? parseIsoWeekday(item.date) : null
-  const weekDay =
-    item.recurrence === "once" ? (parsedDateWeekday ?? item.weekDay ?? 1) : (item.weekDay ?? 1)
-  if (!Number.isInteger(weekDay) || weekDay < 1 || weekDay > 7) return null
 
   const sections =
     item.timeMode === "section" && item.startSection
@@ -766,10 +779,19 @@ export function customItemToOverlayEntry(
     item.endMinute > item.startMinute
       ? { startMinute: item.startMinute, endMinute: item.endMinute }
       : undefined
-  if (!sections && !time) return null
+  if (!sections && !time) return []
 
-  return {
-    id: `custom:${item.id}`,
+  const parsedDateWeekday = item.date ? parseIsoWeekday(item.date) : null
+  const itemWeekDays = resolveCustomItemWeekDays(item)
+  const weekDays =
+    item.recurrence === "once"
+      ? [parsedDateWeekday ?? itemWeekDays[0] ?? 1]
+      : itemWeekDays.length > 0
+        ? itemWeekDays
+        : [1]
+
+  return weekDays.map((weekDay) => ({
+    id: weekDays.length > 1 ? `custom:${item.id}:d${weekDay}` : `custom:${item.id}`,
     seriesId: `custom:${item.id}`,
     sourceId: "personal",
     sourcePluginId: pluginId,
@@ -788,7 +810,7 @@ export function customItemToOverlayEntry(
     ...(time ? { time } : {}),
     remindable: item.remindable !== false,
     metadata: { customItemId: item.id, customKind: item.kind },
-  }
+  }))
 }
 
 function parseIsoWeekday(isoDate: string): number | null {
@@ -984,8 +1006,7 @@ export function computeEffectiveScheduleSnapshot(options: {
   )
   const customCourses = scopedCustomItems
     .filter((item) => item.timeMode === "section" && item.recurrence !== "once")
-    .map((item) => customItemToCourse(item, term?.totalWeeks ?? 20))
-    .filter((course): course is Course => course !== null)
+    .flatMap((item) => customItemToCourses(item, term?.totalWeeks ?? 20))
 
   const ready =
     Boolean(scope) &&

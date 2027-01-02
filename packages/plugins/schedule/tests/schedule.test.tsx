@@ -70,6 +70,7 @@ import {
   type MobileLessonBridge,
 } from "../src/modals"
 import { scheduleDictionary } from "../src/dictionary"
+import { ScheduleItemFormDialog } from "../src/custom-dialogs"
 import { ScheduleAdjustmentDialog, ScheduleAdjustmentsDialog } from "../src/editor-dialogs"
 import { WidgetDiscovery } from "../src/widget-discovery"
 import {
@@ -78,6 +79,9 @@ import {
   computeSchedulePatchScope,
   createSchedulePatchMutators,
   createValidatedSchedulePatch,
+  customItemToCourses,
+  customItemToOverlayEntries,
+  resolveCustomItemWeekDays,
   schedulePatchesStore,
   scheduleSettingsStore,
   type CustomScheduleItem,
@@ -97,6 +101,25 @@ vi.mock("@orahako/ui-primitives", async (importOriginal) => {
     ResponsiveModalDescription: PassThrough,
     ResponsiveModalBody: PassThrough,
     ResponsiveModalFooter: PassThrough,
+    ResponsiveSelect: ({
+      id,
+      value,
+      items,
+      onValueChange,
+    }: {
+      id?: string
+      value: string
+      items: ReadonlyArray<{ value: string; label: string }>
+      onValueChange: (value: string) => void
+    }) => (
+      <select id={id} value={value} onChange={(event) => onValueChange(event.target.value)}>
+        {items.map((item) => (
+          <option key={item.value} value={item.value}>
+            {item.label}
+          </option>
+        ))}
+      </select>
+    ),
   }
 })
 
@@ -2279,5 +2302,177 @@ describe("computeClassAlarms & ClassReminderAndWidgetController", () => {
     await controller.dispose()
     settingsStore.dispose()
     patchesStore.dispose()
+  })
+})
+
+describe("multi-weekday custom schedule items and form dialog", () => {
+  it("expands multi-weekday custom courses and weekly events while remaining compatible with single weekDay", () => {
+    const intensiveCourse: CustomScheduleItem = {
+      id: "workshop-1",
+      identityScope: JSON.stringify(["personal"]),
+      kind: "course",
+      title: "金工实习",
+      location: "工程训练中心",
+      timeMode: "section",
+      startSection: 1,
+      endSection: 4,
+      recurrence: "academic-weeks",
+      weekDay: 1,
+      weekDays: [5, 1, 3, 2, 4, 2],
+      weekList: [12],
+      semesterScope: null,
+      createdAt: "2026-09-01T00:00:00.000Z",
+      updatedAt: "2026-09-01T00:00:00.000Z",
+    }
+
+    expect(resolveCustomItemWeekDays(intensiveCourse)).toEqual([1, 2, 3, 4, 5])
+    const courses = customItemToCourses(intensiveCourse, 20)
+    expect(courses).toHaveLength(5)
+    expect(courses.map((c) => c.weekDay)).toEqual([1, 2, 3, 4, 5])
+    expect(courses.every((c) => c.scheduleId === "custom:workshop-1")).toBe(true)
+    expect(courses.every((c) => c.weeks === "12")).toBe(true)
+
+    const legacySingleDay: CustomScheduleItem = {
+      id: "legacy-1",
+      identityScope: JSON.stringify(["personal"]),
+      kind: "course",
+      title: "旧数据课程",
+      timeMode: "section",
+      startSection: 3,
+      endSection: 4,
+      recurrence: "weekly",
+      weekDay: 4,
+      semesterScope: null,
+      createdAt: "2026-09-01T00:00:00.000Z",
+      updatedAt: "2026-09-01T00:00:00.000Z",
+    }
+    expect(resolveCustomItemWeekDays(legacySingleDay)).toEqual([4])
+    expect(customItemToCourses(legacySingleDay, 16).map((c) => c.weekDay)).toEqual([4])
+
+    const weeklyEvent: CustomScheduleItem = {
+      id: "gym-1",
+      identityScope: JSON.stringify(["personal"]),
+      kind: "event",
+      title: "健身",
+      timeMode: "time",
+      startMinute: 19 * 60,
+      endMinute: 20 * 60,
+      recurrence: "weekly",
+      weekDay: 1,
+      weekDays: [1, 3, 5],
+      semesterScope: null,
+      createdAt: "2026-09-01T00:00:00.000Z",
+      updatedAt: "2026-09-01T00:00:00.000Z",
+    }
+    const entries = customItemToOverlayEntries(weeklyEvent, SCHEDULE_PLUGIN_ID)
+    expect(entries.map((e) => e.weekDay)).toEqual([1, 3, 5])
+    expect(entries.map((e) => e.id)).toEqual([
+      "custom:gym-1:d1",
+      "custom:gym-1:d3",
+      "custom:gym-1:d5",
+    ])
+    expect(entries.every((e) => e.seriesId === "custom:gym-1")).toBe(true)
+    expect(entries.every((e) => e.metadata?.customItemId === "gym-1")).toBe(true)
+  })
+
+  it("supports selecting sections via ResponsiveSelect, multi-weekday shortcuts, and current-week-only shortcut", async () => {
+    const dom = mountMiniDom()
+    activeUnmount = dom.unmount
+    const onSaveCustom = vi.fn()
+    const onClose = vi.fn()
+    const t = createTranslator(scheduleDictionary, () => "zh")
+
+    const reactPropsOf = (node: MiniDomNode): Record<string, unknown> => {
+      const key = Object.keys(node).find((k) => k.startsWith("__reactProps$"))
+      return key ? ((node as unknown as Record<string, Record<string, unknown>>)[key] ?? {}) : {}
+    }
+
+    await dom.render(
+      <ScheduleItemFormDialog
+        target={{
+          mode: "create",
+          initialKind: "course",
+          initialDay: 1,
+          initialSection: 1,
+          initialWeek: 12,
+        }}
+        periods={samplePeriods}
+        totalWeeks={20}
+        hasAcademicScope
+        semesterScope="scope-1"
+        identityScope={JSON.stringify(["personal"])}
+        t={t}
+        onClose={onClose}
+        onSaveCustom={onSaveCustom}
+        onSaveOverride={vi.fn()}
+      />
+    )
+
+    // Title input
+    const titleInput = dom.body.findAll(
+      (node) => node.nodeName === "INPUT" && node.getAttribute("id") === "schedule-custom-title"
+    )[0]
+    expect(titleInput).toBeDefined()
+    await act(async () => {
+      const onChange = reactPropsOf(titleInput!).onChange as
+        ((e: { target: { value: string } }) => void) | undefined
+      onChange?.({ target: { value: "课程设计周" } })
+    })
+
+    // Section selectors are rendered via ResponsiveSelect (mocked as <select>) with period times
+    const startSelect = dom.body.findAll(
+      (node) =>
+        node.nodeName === "SELECT" && node.getAttribute("id") === "schedule-custom-start-section"
+    )[0]
+    const endSelect = dom.body.findAll(
+      (node) =>
+        node.nodeName === "SELECT" && node.getAttribute("id") === "schedule-custom-end-section"
+    )[0]
+    expect(startSelect).toBeDefined()
+    expect(endSelect).toBeDefined()
+    expect(startSelect!.textContent).toContain("第 1 节 · 08:00")
+
+    // Changing start section to 3 bumps end section to >= 3, then set end section to 4
+    await act(async () => {
+      const onChange = reactPropsOf(startSelect!).onChange as
+        ((e: { target: { value: string } }) => void) | undefined
+      onChange?.({ target: { value: "3" } })
+    })
+    expect(reactPropsOf(endSelect!).value).toBe("3")
+    await act(async () => {
+      const onChange = reactPropsOf(endSelect!).onChange as
+        ((e: { target: { value: string } }) => void) | undefined
+      onChange?.({ target: { value: "4" } })
+    })
+
+    // Click "工作日" shortcut for Mon-Fri and "仅本周" shortcut for week 12
+    const buttons = dom.body.findAll((node) => node.nodeName === "BUTTON")
+    const workdaysBtn = buttons.find((node) => node.textContent.trim() === "工作日")
+    const currentWeekBtn = buttons.find((node) => node.textContent.trim() === "仅本周")
+    const saveBtn = buttons.find((node) => node.hasAttribute("data-schedule-custom-save"))
+    expect(workdaysBtn).toBeDefined()
+    expect(currentWeekBtn).toBeDefined()
+    expect(saveBtn).toBeDefined()
+
+    await act(async () => {
+      ;(reactPropsOf(workdaysBtn!).onClick as (() => void) | undefined)?.()
+      ;(reactPropsOf(currentWeekBtn!).onClick as (() => void) | undefined)?.()
+    })
+    await act(async () => {
+      ;(reactPropsOf(saveBtn!).onClick as (() => void) | undefined)?.()
+    })
+
+    expect(onSaveCustom).toHaveBeenCalledTimes(1)
+    const saved = onSaveCustom.mock.calls[0]?.[0] as CustomScheduleItem
+    expect(saved.title).toBe("课程设计周")
+    expect(saved.startSection).toBe(3)
+    expect(saved.endSection).toBe(4)
+    expect(saved.weekDay).toBe(1)
+    expect(saved.weekDays).toEqual([1, 2, 3, 4, 5])
+    expect(saved.weekList).toEqual([12])
+    expect(onClose).toHaveBeenCalledTimes(1)
+
+    activeUnmount = undefined
+    await dom.unmount()
   })
 })

@@ -95,7 +95,7 @@ import {
   computeEffectiveScheduleSnapshot,
   computeScheduleIdentityScope,
   createSchedulePatchMutators,
-  customItemToOverlayEntry,
+  customItemToOverlayEntries,
   isCustomItemActiveInIdentity,
   scheduleCustomizationsStore,
   schedulePatchesStore,
@@ -379,9 +379,7 @@ export const schedulePlugin = definePlugin({
       const items = customizationsStore.source
         .getSnapshot()
         .customItems.filter((item) => isCustomItemActiveInIdentity(item, identityScope))
-      const entries = items
-        .map((item) => customItemToOverlayEntry(item, SCHEDULE_PLUGIN_ID))
-        .filter((entry): entry is ScheduleEntry => entry !== null)
+      const entries = items.flatMap((item) => customItemToOverlayEntries(item, SCHEDULE_PLUGIN_ID))
       personalEntriesSource.set(entries)
     }
     const handleIdentityChange = (): void => {

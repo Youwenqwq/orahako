@@ -50,7 +50,11 @@ import {
   translatePatchOperation,
   type ScheduleDictionary,
 } from "./dictionary"
-import type { CustomScheduleItem, SchedulePatchDraft } from "./stores"
+import {
+  resolveCustomItemWeekDays,
+  type CustomScheduleItem,
+  type SchedulePatchDraft,
+} from "./stores"
 
 interface ScheduleAdjustmentDialogProps {
   readonly drop: ScheduleDrop | null
@@ -817,7 +821,11 @@ function ScheduleAdjustmentsManagerContent({
                 </div>
                 <p className="text-xs text-muted-foreground">
                   {[
-                    item.recurrence === "once" && item.date ? item.date : undefined,
+                    item.recurrence === "once" && item.date
+                      ? item.date
+                      : resolveCustomItemWeekDays(item)
+                          .map((day) => t(`weekdayShort.${day as 1 | 2 | 3 | 4 | 5 | 6 | 7}`))
+                          .join("、") || undefined,
                     item.timeMode === "time" &&
                     typeof item.startMinute === "number" &&
                     typeof item.endMinute === "number"

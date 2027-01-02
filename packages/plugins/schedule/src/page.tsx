@@ -137,7 +137,7 @@ import { CourseActivityModal, CourseSigninModal, type MobileLessonBridge } from 
 import "./slots"
 import {
   computeEffectiveScheduleSnapshot,
-  customItemToCourse,
+  customItemToCourses,
   isCustomItemActiveInIdentity,
   isCustomItemActiveInScope,
   type CustomScheduleItem,
@@ -517,8 +517,7 @@ export const SchedulePage: SlotComponent<SchedulePageProps> = (props) => {
                 item.timeMode === "section" &&
                 item.recurrence !== "once"
             )
-            .map((item) => customItemToCourse(item, STANDALONE_TOTAL_WEEKS))
-            .filter((course): course is Course => course !== null)
+            .flatMap((item) => customItemToCourses(item, STANDALONE_TOTAL_WEEKS))
         : [],
     [customizationsState.customItems, identityScope, isStandalone]
   )

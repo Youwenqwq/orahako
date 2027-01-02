@@ -20,7 +20,6 @@ import {
   Field,
   FieldLabel,
   GroupedList,
-  Input,
   ResponsiveModal,
   ResponsiveModalBody,
   ResponsiveModalContent,
@@ -28,9 +27,11 @@ import {
   ResponsiveModalFooter,
   ResponsiveModalHeader,
   ResponsiveModalTitle,
+  ResponsiveSelect,
   Switch,
   ToggleGroup,
   ToggleGroupItem,
+  type ResponsiveSelectItem,
 } from "@orahako/ui-primitives"
 import type { ScheduleDictionary } from "./dictionary"
 import {
@@ -38,11 +39,12 @@ import {
   SchedulePatchFormBody,
   useSchedulePatchForm,
 } from "./editor-dialogs"
-import type {
-  CustomScheduleItem,
-  CustomScheduleKind,
-  CustomScheduleRecurrence,
-  SchedulePatchDraft,
+import {
+  resolveCustomItemWeekDays,
+  type CustomScheduleItem,
+  type CustomScheduleKind,
+  type CustomScheduleRecurrence,
+  type SchedulePatchDraft,
 } from "./stores"
 
 export type ScheduleItemFormTarget =
@@ -264,10 +266,13 @@ function ScheduleItemFormContent({
     if (isEditCustom) return target.item.note ?? ""
     return ""
   })
-  const [weekDay, setWeekDay] = useState<number>(() => {
-    if (isOverride) return target.existingOverride?.weekDay ?? target.rawCourse.weekDay
-    if (isEditCustom) return target.item.weekDay ?? 1
-    return target.initialDay ?? 1
+  const [selectedWeekDays, setSelectedWeekDays] = useState<number[]>(() => {
+    if (isOverride) return [target.existingOverride?.weekDay ?? target.rawCourse.weekDay]
+    if (isEditCustom) {
+      const resolved = resolveCustomItemWeekDays(target.item)
+      return resolved.length > 0 ? resolved : [1]
+    }
+    return [target.initialDay ?? 1]
   })
   const [startSection, setStartSection] = useState<number>(() => {
     if (isOverride) return target.existingOverride?.startSection ?? target.rawCourse.startSection
@@ -321,7 +326,26 @@ function ScheduleItemFormContent({
   })
 
   const allWeeks = Array.from({ length: totalWeeks }, (_, i) => i + 1)
+  const initialWeek =
+    target.mode === "create" &&
+    typeof target.initialWeek === "number" &&
+    target.initialWeek >= 1 &&
+    target.initialWeek <= totalWeeks
+      ? target.initialWeek
+      : null
   const selectedWeekSet = new Set(selectedWeeks)
+  const selectedWeekDaySet = new Set(selectedWeekDays)
+  const toggleWeekDay = (day: number): void => {
+    if (isOverride) {
+      setSelectedWeekDays([day])
+      return
+    }
+    setSelectedWeekDays((prev) =>
+      prev.includes(day)
+        ? prev.filter((item) => item !== day)
+        : [...prev, day].sort((a, b) => a - b)
+    )
+  }
   const toggleWeek = (week: number): void => {
     setSelectedWeeks((prev) =>
       prev.includes(week)
@@ -329,6 +353,39 @@ function ScheduleItemFormContent({
         : [...prev, week].sort((a, b) => a - b)
     )
   }
+
+  const periodBySection = useMemo(
+    () => new Map(periods.map((period) => [period.section, period])),
+    [periods]
+  )
+  const startSectionItems = useMemo<ResponsiveSelectItem[]>(
+    () =>
+      Array.from({ length: maxSection }, (_, idx) => {
+        const section = idx + 1
+        const startTimeStr = periodBySection.get(section)?.startTime
+        return {
+          value: String(section),
+          label: startTimeStr
+            ? t("scheduleCustom.sectionOption", { section, time: startTimeStr })
+            : t("scheduleCustom.sectionOptionNoTime", { section }),
+        }
+      }),
+    [maxSection, periodBySection, t]
+  )
+  const endSectionItems = useMemo<ResponsiveSelectItem[]>(
+    () =>
+      Array.from({ length: Math.max(1, maxSection - startSection + 1) }, (_, idx) => {
+        const section = startSection + idx
+        const endTimeStr = periodBySection.get(section)?.endTime
+        return {
+          value: String(section),
+          label: endTimeStr
+            ? t("scheduleCustom.sectionOption", { section, time: endTimeStr })
+            : t("scheduleCustom.sectionOptionNoTime", { section }),
+        }
+      }),
+    [maxSection, periodBySection, startSection, t]
+  )
 
   const handleKindChange = (nextKind: CustomScheduleKind): void => {
     setKind(nextKind)
@@ -348,6 +405,8 @@ function ScheduleItemFormContent({
 
     const nowIso = new Date().toISOString()
 
+    const sortedWeekDays = [...selectedWeekDays].sort((a, b) => a - b)
+
     if (isOverride) {
       if (selectedWeeks.length === 0) {
         toast.error(t("scheduleCustom.validationWeeks"))
@@ -362,7 +421,7 @@ function ScheduleItemFormContent({
         name: trimmedTitle,
         classroom: location.trim(),
         teacher: teacher.trim(),
-        weekDay,
+        weekDay: sortedWeekDays[0] ?? 1,
         startSection: clampedStart,
         endSection: clampedEnd,
         weekList: [...selectedWeeks].sort((a, b) => a - b),
@@ -376,6 +435,10 @@ function ScheduleItemFormContent({
 
     const timeMode = kind === "course" ? "section" : "time"
     if (timeMode === "section") {
+      if (sortedWeekDays.length === 0) {
+        toast.error(t("scheduleCustom.validationWeekdays"))
+        return
+      }
       if (recurrence === "academic-weeks" && selectedWeeks.length === 0) {
         toast.error(t("scheduleCustom.validationWeeks"))
         return
@@ -396,7 +459,8 @@ function ScheduleItemFormContent({
         startSection: clampedStart,
         endSection: clampedEnd,
         recurrence: hasAcademicScope ? recurrence : "weekly",
-        weekDay,
+        weekDay: sortedWeekDays[0],
+        weekDays: sortedWeekDays,
         ...(recurrence === "academic-weeks"
           ? { weekList: [...selectedWeeks].sort((a, b) => a - b) }
           : {}),
@@ -419,6 +483,10 @@ function ScheduleItemFormContent({
       toast.error(t("scheduleCustom.validationDate"))
       return
     }
+    if (recurrence !== "once" && sortedWeekDays.length === 0) {
+      toast.error(t("scheduleCustom.validationWeekdays"))
+      return
+    }
 
     const item: CustomScheduleItem = {
       id: isEditCustom ? target.item.id : crypto.randomUUID(),
@@ -433,7 +501,9 @@ function ScheduleItemFormContent({
       startMinute: startMin,
       endMinute: endMin,
       recurrence: recurrence === "once" ? "once" : "weekly",
-      ...(recurrence === "once" ? { date } : { weekDay }),
+      ...(recurrence === "once"
+        ? { date }
+        : { weekDay: sortedWeekDays[0], weekDays: sortedWeekDays }),
       semesterScope: null,
       createdAt: isEditCustom ? target.item.createdAt : nowIso,
       updatedAt: nowIso,
@@ -595,11 +665,35 @@ function ScheduleItemFormContent({
             {kind === "course" ? (
               <>
                 <Field>
-                  <FieldLabel>{t("scheduleCustom.weekdayLabel")}</FieldLabel>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <FieldLabel>{t("scheduleCustom.weekdayLabel")}</FieldLabel>
+                    {!isOverride && (
+                      <div className="flex items-center gap-1">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-6 px-1.5 text-xs"
+                          onClick={() => setSelectedWeekDays([1, 2, 3, 4, 5])}
+                        >
+                          {t("scheduleCustom.weekdaysWorkdays")}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-6 px-1.5 text-xs"
+                          onClick={() => setSelectedWeekDays([1, 2, 3, 4, 5, 6, 7])}
+                        >
+                          {t("scheduleCustom.weekdaysAll")}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
                   <div className="grid grid-cols-7 gap-1">
                     {weekdayLabels.map((label, idx) => {
                       const day = idx + 1
-                      const active = weekDay === day
+                      const active = selectedWeekDaySet.has(day)
                       return (
                         <Button
                           key={day}
@@ -607,7 +701,7 @@ function ScheduleItemFormContent({
                           size="sm"
                           variant={active ? "default" : "outline"}
                           className="h-8 px-1 text-xs"
-                          onClick={() => setWeekDay(day)}
+                          onClick={() => toggleWeekDay(day)}
                         >
                           {label}
                         </Button>
@@ -621,14 +715,16 @@ function ScheduleItemFormContent({
                     <FieldLabel htmlFor="schedule-custom-start-section">
                       {t("scheduleCustom.startSectionLabel")}
                     </FieldLabel>
-                    <Input
+                    <ResponsiveSelect
+                      nested
                       id="schedule-custom-start-section"
-                      type="number"
-                      min={1}
-                      max={maxSection}
-                      value={startSection}
-                      onChange={(event) => {
-                        const next = Number.parseInt(event.target.value, 10) || 1
+                      title={t("scheduleCustom.startSectionLabel")}
+                      ariaLabel={t("scheduleCustom.startSectionLabel")}
+                      value={String(startSection)}
+                      items={startSectionItems}
+                      onValueChange={(value) => {
+                        const next = Number.parseInt(value, 10)
+                        if (!Number.isInteger(next)) return
                         setStartSection(next)
                         if (endSection < next) setEndSection(next)
                       }}
@@ -638,15 +734,18 @@ function ScheduleItemFormContent({
                     <FieldLabel htmlFor="schedule-custom-end-section">
                       {t("scheduleCustom.endSectionLabel")}
                     </FieldLabel>
-                    <Input
+                    <ResponsiveSelect
+                      nested
                       id="schedule-custom-end-section"
-                      type="number"
-                      min={startSection}
-                      max={maxSection}
-                      value={endSection}
-                      onChange={(event) =>
-                        setEndSection(Number.parseInt(event.target.value, 10) || startSection)
-                      }
+                      title={t("scheduleCustom.endSectionLabel")}
+                      ariaLabel={t("scheduleCustom.endSectionLabel")}
+                      value={String(Math.max(startSection, endSection))}
+                      items={endSectionItems}
+                      onValueChange={(value) => {
+                        const next = Number.parseInt(value, 10)
+                        if (!Number.isInteger(next)) return
+                        setEndSection(Math.max(startSection, next))
+                      }}
                     />
                   </Field>
                 </div>
@@ -685,6 +784,17 @@ function ScheduleItemFormContent({
                         )}
                       </FieldLabel>
                       <div className="flex items-center gap-1">
+                        {initialWeek !== null && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-6 px-1.5 text-xs"
+                            onClick={() => setSelectedWeeks([initialWeek])}
+                          >
+                            {t("scheduleCustom.weeksCurrentOnly")}
+                          </Button>
+                        )}
                         <Button
                           type="button"
                           variant="ghost"
@@ -817,13 +927,35 @@ function ScheduleItemFormContent({
                   </div>
                 ) : (
                   <div className="flex flex-col gap-2 px-4 py-3">
-                    <span className="text-xs text-muted-foreground">
-                      {t("scheduleCustom.weekdayLabel")}
-                    </span>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs text-muted-foreground">
+                        {t("scheduleCustom.weekdayLabel")}
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-6 px-1.5 text-xs"
+                          onClick={() => setSelectedWeekDays([1, 2, 3, 4, 5])}
+                        >
+                          {t("scheduleCustom.weekdaysWorkdays")}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-6 px-1.5 text-xs"
+                          onClick={() => setSelectedWeekDays([1, 2, 3, 4, 5, 6, 7])}
+                        >
+                          {t("scheduleCustom.weekdaysAll")}
+                        </Button>
+                      </div>
+                    </div>
                     <div className="grid grid-cols-7 gap-1">
                       {weekdayLabels.map((label, idx) => {
                         const day = idx + 1
-                        const active = weekDay === day
+                        const active = selectedWeekDaySet.has(day)
                         return (
                           <Button
                             key={day}
@@ -831,7 +963,7 @@ function ScheduleItemFormContent({
                             size="sm"
                             variant={active ? "default" : "secondary"}
                             className="h-8 px-1 text-xs"
-                            onClick={() => setWeekDay(day)}
+                            onClick={() => toggleWeekDay(day)}
                           >
                             {label}
                           </Button>
